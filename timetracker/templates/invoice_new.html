@@ -1,13 +1,20 @@
 {% extends "base.html" %}{% block body %}
-<h1>New invoice</h1>
+<div class="row" style="justify-content:space-between;align-items:center"><h1>New invoice</h1><a class="btn" href="/invoices">Cancel</a></div>
 {% if not projects %}<div class="card">Create a project first.</div>{% else %}
 <form method="get" class="card">
   <b>1. Choose what to bill</b>
   <div class="row" style="margin-top:6px">
     <div class="field"><label>Project</label><select name="project_id" onchange="this.form.submit()">{% for x in projects %}<option value="{{ x.id }}" {{ 'selected' if x.id==pid }}>{{ x.name }}{{ ' (' + x.client_name + ')' if x.client_name }}</option>{% endfor %}</select></div>
-    <div style="width:160px"><label>From date</label><input type="date" name="date_from" value="{{ f.date_from or '' }}"></div>
-    <div style="width:160px"><label>To date</label><input type="date" name="date_to" value="{{ f.date_to or '' }}"></div>
-    <div class="field"><label>Tasks (none selected = all)</label><select name="task_id" multiple size="3">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id in f.task_ids }}>{{ k.name }}</option>{% endfor %}</select></div>
+    <div style="width:160px"><label>From date</label><input type="date" name="date_from" value="{{ f.date_from or '' }}" data-month-start></div>
+    <div style="width:160px"><label>To date</label><input type="date" name="date_to" value="{{ f.date_to or '' }}" data-month-end></div>
+    <div class="field"><label>Tasks</label>
+      <details class="checkdrop">
+        <summary>{% if not f.task_ids or f.task_ids|length == tasks|length %}All tasks{% else %}{{ f.task_ids|length }} of {{ tasks|length }} tasks{% endif %}</summary>
+        <div class="checkdrop-list">
+          <label class="inline"><input type="checkbox" data-check-all="task_id" {{ 'checked' if not f.task_ids or f.task_ids|length == tasks|length }}> <b>All tasks</b></label>
+          {% for k in tasks %}<label class="inline"><input type="checkbox" name="task_id" value="{{ k.id }}" {{ 'checked' if not f.task_ids or k.id in f.task_ids }}> {{ k.name }}</label>{% endfor %}
+        </div>
+      </details></div>
     <button>Show unbilled time</button>
   </div>
 </form>
@@ -33,7 +40,7 @@
     <div style="width:140px"><label>Invoice #</label><input name="number" value="{{ number }}"></div>
     <div style="width:170px"><label>Invoice date</label><input type="date" name="invoice_date" value="{{ today }}"></div>
     <div style="width:170px"><label>Due date</label><input type="date" name="due_date" value="{{ due }}"></div>
-    <button class="primary">Create invoice</button>
+    <button class="primary">Create invoice</button> <a class="btn" href="/invoices">Cancel</a>
   </div>
   <p class="muted" style="font-size:12px">Each task becomes one line with its hours added up, priced at the project rate. You can edit lines after creating it.</p>
 </form>

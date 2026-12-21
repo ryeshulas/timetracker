@@ -351,3 +351,18 @@ def test_bulk_mark_billed_elsewhere(client):
     client.post("/entries/bulk", data={"entry_id": ["1"], "imported_state": "paid"})
     with client.app.app_context():
         assert [e["id"] for e in invoicing.unbilled_entries(1)] == [2]
+
+
+def test_round2_invoice_screen_dashboard_reports(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-10-03", "total": "3:00"})
+    client.post("/entries/bulk", data={"entry_id": ["2"], "imported_state": "billed"})
+    page = client.get("/invoices/new?project_id=1").data.decode()
+    assert 'href="/invoices">Cancel' in page and "checkdrop" in page and "data-month-end" in page
+    dash = client.get("/").data.decode()
+    assert "/invoices/new?project_id=1&date_from=2026-11-01&date_to=2026-11-30" in dash
+    assert "period=month&month=2026-11&project_id=1&state=unbilled" in dash
+    rep = client.get("/reports?year=2026&format=csv").data.decode()
+    paid = [l for l in rep.splitlines() if ",paid," in l][0].split(",")
+    assert float(paid[1 + 10]) == 450.0  # October: 3h x $150 from the previous app

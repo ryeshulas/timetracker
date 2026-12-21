@@ -130,3 +130,25 @@ document.addEventListener('click', e => {
   });
   ta.addEventListener('keydown', ev => { if(ev.key === 'Escape') done(old); if(ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) box.querySelector('[data-act=save]').click(); });
 });
+// Picking a From date fills To with the last day of that month (still editable)
+document.addEventListener('change', e => {
+  if(!e.target.matches('[data-month-start]') || !e.target.value) return;
+  const end = e.target.form && e.target.form.querySelector('[data-month-end]');
+  if(!end) return;
+  const [y, m] = e.target.value.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  end.value = `${y}-${String(m).padStart(2,'0')}-${String(last).padStart(2,'0')}`;
+});
+// keep the "All" box in step with the individual task boxes
+document.addEventListener('change', e => {
+  const list = e.target.closest('.checkdrop-list'); if(!list) return;
+  const boxes = [...list.querySelectorAll('input[name=task_id]')];
+  const all = list.querySelector('[data-check-all]');
+  if(all && e.target !== all) all.checked = boxes.every(b => b.checked);
+  const sum = list.closest('details').querySelector('summary'), n = boxes.filter(b => b.checked).length;
+  sum.textContent = (n === boxes.length || n === 0) ? 'All tasks' : `${n} of ${boxes.length} tasks`;
+});
+// close the task dropdown when clicking elsewhere
+document.addEventListener('click', e => {
+  document.querySelectorAll('details.checkdrop[open]').forEach(d => { if(!d.contains(e.target)) d.open = false; });
+});

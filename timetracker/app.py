@@ -216,7 +216,8 @@ def create_app():
                           GROUP BY ym ORDER BY ym DESC""", (p["id"],))
             exp = q("SELECT COALESCE(SUM(amount),0) AS a FROM expenses WHERE project_id = ? AND invoice_id IS NULL",
                     (p["id"],), one=True)["a"]
-            summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B %Y"))
+            summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B %Y"),
+                                                    last=month_bounds(int(m["ym"][:4]), int(m["ym"][5:]))[1].isoformat())
                                                for m in months],
                             "total": sum(m["secs"] for m in months), "expenses": exp})
         view = request.args.get("view", "board")
@@ -947,6 +948,16 @@ def create_app():
                 row(i["client"])["paid"][int(i["paid_date"][5:7]) - 1] += i["paid_amount"] if i["paid_amount"] is not None else tot
         for r in exps:
             row(r["client"])["expenses"][int(r["m"]) - 1] += r["amt"]
+        # time billed in a previous app counts as invoiced and paid in the month it was worked, at the project rate
+        prev = q("""SELECT c.name AS client, strftime('%m', e.entry_date) AS m, SUM(e.seconds / 3600.0 * p.hourly_rate) AS amt
+                    FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
+                    LEFT JOIN clients c ON c.id = p.client_id
+                    WHERE e.invoice_id IS NULL AND e.imported_state IS NOT NULL AND p.is_test = 0
+                      AND strftime('%Y', e.entry_date) = ? GROUP BY client, m""", (y,))
+        for r in prev:
+            amt = round(r["amt"] or 0, 2)
+            row(r["client"])["invoiced"][int(r["m"]) - 1] += amt
+            row(r["client"])["paid"][int(r["m"]) - 1] += amt
         if request.args.get("format") == "csv":
             buf = io.StringIO()
             w = csv.writer(buf)

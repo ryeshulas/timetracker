@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <div class="row" style="justify-content:space-between"><h1>Year summary {{ year }}</h1>
 <form method="get" class="row"><div style="width:110px"><input type="number" name="year" value="{{ year }}"></div><button>Show</button> <a class="btn" href="?year={{ year }}&format=csv">CSV</a></form></div>
-<p class="muted">Billable hours worked, amounts invoiced (by invoice date), payments received (by paid date) and expenses, by client and month. Test projects and cancelled invoices are left out.</p>
+<p class="muted">Billable hours worked, amounts invoiced (by invoice date), payments received (by paid date) and expenses, by client and month. Test projects and cancelled invoices are left out. Time billed in your previous app counts as invoiced and paid in the month it was worked, at the project's hourly rate.</p>
 {% for client, d in table %}
 <div class="card" style="overflow-x:auto"><h2 style="margin-top:0">{{ client }}</h2>
 <table><thead><tr><th></th>{% for m in months %}<th class="num">{{ m }}</th>{% endfor %}<th class="num">Total</th></tr></thead><tbody>

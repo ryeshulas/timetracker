@@ -22,7 +22,8 @@
       <div class="right"><div class="stat">{{ s.total|hm }}</div><div class="muted" style="font-size:12px">unbilled hours</div></div>
     </div>
     <table style="margin-top:8px"><tbody>
-    {% for m in s.months %}<tr><td>{{ m.label }}</td><td class="num">{{ m.secs|hm }}</td><td class="num">{{ (m.secs/3600*(s.p.hourly_rate or 0))|money }}</td></tr>
+    {% for m in s.months %}<tr><td><a href="/entries?period=month&month={{ m.ym }}&project_id={{ s.p.id }}&state=unbilled" title="See the unbilled entries for this month">{{ m.label }}</a>
+      <span class="monthlinks"><a href="/invoices/new?project_id={{ s.p.id }}&date_from={{ m.ym }}-01&date_to={{ m.last }}" title="Make an invoice for this month's unbilled time">Invoice</a></span></td><td class="num">{{ m.secs|hm }}</td><td class="num">{{ (m.secs/3600*(s.p.hourly_rate or 0))|money }}</td></tr>
     {% else %}<tr><td class="muted">All time is billed.</td></tr>{% endfor %}
     {% if s.expenses %}<tr><td>Unbilled expenses</td><td></td><td class="num">{{ s.expenses|money }}</td></tr>{% endif %}
     </tbody></table>
