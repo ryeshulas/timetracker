@@ -173,7 +173,11 @@ def data_dir() -> Path:
 def connect(path=None):
     path = Path(path or data_path())
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, detect_types=0)
+    try:
+        conn = sqlite3.connect(path, detect_types=0)
+    except sqlite3.OperationalError as e:
+        raise RuntimeError(f"Can't open the database at {path}. Check that the folder exists and this "
+                           f"process (uid {os.getuid()}) can write to it.") from e
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn

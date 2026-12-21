@@ -30,6 +30,9 @@ Back up the `data` folder with the rest of your server backups.
 - `TIMETRACKER_HTTPS` – set to `"1"` once the app is reached over https (through a
   reverse proxy such as Caddy, Traefik, Nginx Proxy Manager or a Cloudflare tunnel).
   This marks the login cookie secure. Leave `"0"` for plain http on a home network.
+- `PUID` / `PGID` – the user and group the app runs as (default 1000). On start the
+  container makes `./data` writable for that user. Set them to match your server's
+  user if you want to edit the files in `data` directly.
 - `TIMETRACKER_BEHIND_PROXY` – defaults to `1`, which trusts one proxy's
   `X-Forwarded-*` headers. Set `0` if the container is exposed directly.
 
