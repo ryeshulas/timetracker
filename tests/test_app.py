@@ -571,3 +571,16 @@ def test_send_invoice_email(client, monkeypatch):
     FakeSMTP.fail_login = False
     r = client.post("/settings/test-email", data={"to": ""}, follow_redirects=True)
     assert "Test email sent to me@mycompany.com" in r.data.decode()
+
+
+def test_new_invoice_ignores_tasks_from_previous_project(client):
+    make_project(client)
+    client.post("/projects/new", data={"name": "Sandbox", "client_id": "1", "billing_cycle": "monthly",
+                                       "hourly_rate": "150", "status": "open"})
+    client.post("/projects/2/tasks", data={"name": "Website Updates"})
+    client.post("/entries/new", data={"task_id": "3", "entry_date": "2026-11-05", "total": "1:10"})
+    # switching project re-submits the old project's ticked tasks (1 and 2)
+    page = client.get("/invoices/new?project_id=2&date_from=2026-11-01&date_to=2026-11-30&task_id=1&task_id=2").data.decode()
+    assert "No unbilled time matches" not in page and "Website Updates" in page
+    page = client.get("/invoices/new?project_id=2&date_from=2026-12-01&date_to=2026-12-31").data.decode()
+    assert "No unbilled time matches" in page

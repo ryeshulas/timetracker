@@ -921,11 +921,18 @@ def create_app():
                 return redirect(url_for("invoice_view", iid=inv_id))
         f = {"date_from": request.values.get("date_from") or None, "date_to": request.values.get("date_to") or None,
              "task_ids": [int(x) for x in request.values.getlist("task_id") if x]}
-        entries = invoicing.unbilled_entries(pid, f["date_from"], f["date_to"], f["task_ids"]) if pid else []
-        expenses = invoicing.unbilled_expenses(pid) if pid else []
+
         p = q("""SELECT p.*, c.due_days, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id = p.client_id
                  WHERE p.id = ?""", (pid,), one=True) if pid else None
         tasks = q("SELECT id, name FROM tasks WHERE project_id = ? ORDER BY name", (pid,)) if pid else []
+        # ignore ticked tasks that belong to another project (left over from switching project);
+        # all of this project's tasks ticked means no task filter
+        own = {k["id"] for k in tasks}
+        f["task_ids"] = [x for x in f["task_ids"] if x in own]
+        if set(f["task_ids"]) == own:
+            f["task_ids"] = []
+        entries = invoicing.unbilled_entries(pid, f["date_from"], f["date_to"], f["task_ids"]) if pid else []
+        expenses = invoicing.unbilled_expenses(pid) if pid else []
         due = (today() + timedelta(days=(p["due_days"] if p and p["due_days"] is not None else 14))).isoformat()
         return render_template("invoice_new.html", projects=projects, pid=pid, p=p, entries=entries, expenses=expenses,
                                tasks=tasks, f=f, today=today().isoformat(), due=due,
