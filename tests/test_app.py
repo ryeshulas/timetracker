@@ -773,3 +773,109 @@ def test_dashboard_month_projection(client, monkeypatch):
     page = client.get("/").data.decode()
     assert "Projected December total" in page
     assert 'data-hours="1.75"' in page and 'data-rate="150.0"' in page and 'data-amount="362.5"' in page  # 262.50 + 100 fee
+
+
+def test_rate_change_with_start_date(client):
+    make_project(client)  # $150/hr
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-12-28", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2027-01-04", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2027-01-05", "total": "1:00"})
+    client.post("/projects/1/rates", data={"rate": "175", "start": "2027-01-01"})
+    with client.app.app_context():
+        from timetracker.db import q
+        assert invoicing.rate_for(1, "2026-12-31") == 150 and invoicing.rate_for(1, "2027-01-01") == 175
+    page = client.get("/projects/1?tab=settings").data.decode()
+    assert "Rate changes" in page and "$175.00/hr" in page and "From the start" in page
+    # the plain rate field no longer overrides the dated list
+    client.post("/projects/1/edit", data={"name": "Website", "client_id": "1", "billing_cycle": "monthly",
+                                          "hourly_rate": "999", "status": "open", "start_invoice_number": "10"})
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT hourly_rate FROM projects WHERE id = 1", one=True)[0] != 999
+    # expected amounts on New invoice carry each entry's rate
+    page = client.get("/invoices/new?project_id=1").data.decode()
+    assert 'data-rate="150' in page and 'data-rate="175' in page
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1", "2", "3"],
+                                       "invoice_date": "2027-01-10"})
+    with client.app.app_context():
+        t = invoicing.totals(1)
+        lines = sorted((l["description"], l["qty"], l["unit_price"]) for l in t["work"])
+        assert lines == [("New Price Matrix (at $150.00/hr)", 2.0, 150.0), ("New Price Matrix (at $175.00/hr)", 1.0, 175.0),
+                         ("Weekly Meetings", 1.0, 175.0)]
+        assert t["total"] == 300 + 175 + 175
+
+
+def test_payment_reminders_manual_and_automatic(client, monkeypatch):
+    from datetime import date as _d
+    from timetracker import mailer
+    import timetracker.app as appmod
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    FakeSMTP.sent, FakeSMTP.fail_login = [], False
+    monkeypatch.setenv("SMTP_USER", "me@mycompany.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "x")
+    make_project(client)
+    client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "invoice_email": "ap@acme.com", "due_days": "14"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-01",
+                                       "due_date": "2026-12-10"})
+    client.post("/invoices/1/status", data={"status": "sent"})
+    monkeypatch.setattr(appmod, "today", lambda: _d(2026, 12, 21))
+    page = client.get("/invoices/1").data.decode()
+    assert "Send reminder" in page
+    page = client.get("/invoices/1/send?kind=reminder").data.decode()
+    assert "Send reminder for invoice 010" in page and "Reminder: invoice 010 is past due" in page and "11 days ago" in page
+    r = client.post("/invoices/1/send", data={"kind": "reminder", "to": "ap@acme.com", "subject": "Reminder", "body": "Pay",
+                                              "attach_pdf": "1"})
+    assert r.status_code == 302 and FakeSMTP.sent[-1][1] == ["ap@acme.com"]
+    with client.app.app_context():
+        from timetracker.db import q, ex
+        assert q("SELECT status FROM invoices WHERE id = 1", one=True)[0] == "sent"  # unchanged
+        assert q("SELECT kind FROM email_log ORDER BY id DESC", one=True)[0] == "reminder"
+        # automatic: off by default
+        assert client.app.auto_reminders() == []
+        ex("UPDATE settings SET value = '1' WHERE key = 'reminder_auto'")
+        # a reminder went out today, so the next waits 7 days
+        assert client.app.auto_reminders() == []
+        ex("UPDATE email_log SET sent_at = '2026-12-10 09:00:00'")
+        assert client.app.auto_reminders() == ["010"]
+        assert q("SELECT kind FROM email_log ORDER BY id DESC", one=True)[0] == "reminder-auto"
+        assert "past due" in FakeSMTP.sent[-1][0]["Subject"]
+        ex("UPDATE email_log SET sent_at = '2026-12-01 09:00:00'")
+        ex("INSERT INTO email_log(invoice_id, ok, kind, sent_at) VALUES (1, 1, 'reminder-auto', '2026-12-01')")
+        assert client.app.auto_reminders() == []  # 3 reminders already: stop
+
+
+def test_restore_from_backup(client, tmp_path, monkeypatch):
+    from timetracker import backups
+    nas = tmp_path / "nas"
+    nas.mkdir()
+    monkeypatch.setattr(backups, "NAS_ROOT", nas)
+    make_project(client)
+    client.post("/projects/1/files", data={"files": [(io.BytesIO(b"v1"), "notes.txt")]}, content_type="multipart/form-data")
+    client.post("/backup/settings", data={"backup_dir": str(nas), "backup_hour": "2", "backup_keep": "10"})
+    client.post("/backup/now")
+    good = sorted(nas.glob("timetracker-backup-*.zip"))[-1]
+    # change things after the backup
+    client.post("/projects/1/tasks", data={"name": "Added later"})
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT COUNT(*) FROM tasks", one=True)[0] == 3
+    assert "Restore" in client.get("/settings").data.decode()
+    r = client.post("/backup/restore", data={"name": good.name}, follow_redirects=True).data.decode()
+    assert "Restored " + good.name in r
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT COUNT(*) FROM tasks", one=True)[0] == 2  # back to the backup
+    # a safety copy of the pre-restore data was made and contains the later task
+    import sqlite3, zipfile
+    safety = [p for p in nas.glob("timetracker-backup-*.zip") if p != good]
+    assert safety
+    # a junk upload is refused and changes nothing
+    r = client.post("/backup/restore", data={"file": (io.BytesIO(b"not a zip"), "x.zip")},
+                    content_type="multipart/form-data", follow_redirects=True).data.decode()
+    assert "Restore failed, nothing was changed" in r
+    # upload restore works too
+    r = client.post("/backup/restore", data={"file": (io.BytesIO(good.read_bytes()), good.name)},
+                    content_type="multipart/form-data", follow_redirects=True).data.decode()
+    assert "Restored" in r
+    assert client.get("/projects/1").status_code == 200

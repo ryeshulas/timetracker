@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% block body %}
 <div class="muted"><a href="/invoices/{{ inv.id }}">Invoice {{ inv.number }}</a> ›</div>
-<h1>Send invoice {{ inv.number }} <span class="muted" style="font-size:14px;font-weight:400">{{ client.name if client else '' }} · {{ t.total|money }}</span></h1>
+<h1>{{ 'Send reminder for invoice' if kind == 'reminder' else 'Send invoice' }} {{ inv.number }} <span class="muted" style="font-size:14px;font-weight:400">{{ client.name if client else '' }} · {{ t.total|money }}</span></h1>
 {% if not mail_ok %}
 <div class="card" style="border-color:#e6c27a"><b>Email isn't set up yet.</b> Add your Google Workspace address and an app password to the <code>.env</code> file next to <code>docker-compose.yml</code>, then restart. See <a href="/settings">Settings</a> for the steps.</div>
 {% else %}
-<form method="post" class="card">
+<form method="post" class="card"><input type="hidden" name="kind" value="{{ kind }}">
   <div class="muted" style="margin-bottom:8px">From: <b>{{ sender }}</b></div>
   <label>To</label><input name="to" value="{{ v.to }}" required placeholder="billing@client.com, jane@client.com">
   {% if not v.to %}<div class="muted" style="font-size:12px">This client has no group email or contacts set to receive invoices. Type an address, or add one on the client page.</div>{% endif %}
@@ -16,7 +16,7 @@
     <label class="inline"><input type="checkbox" name="attach_xlsx" value="1" {{ 'checked' if v.attach_xlsx }}> Attach Excel</label>
     <label class="inline"><input type="checkbox" name="bcc_me" value="1" {{ 'checked' if v.bcc_me }}> Send me a copy</label>
   </div>
-  <p class="muted" style="font-size:12px">The email goes out from your own mailbox and appears in your Gmail Sent folder.{% if inv.status == 'created' %} The invoice will be marked Sent.{% endif %}</p>
+  <p class="muted" style="font-size:12px">The email goes out from your own mailbox and appears in your Gmail Sent folder.{% if kind == 'reminder' %} The invoice stays as it is; the reminder is listed under Emails.{% elif inv.status == 'created' %} The invoice will be marked Sent.{% endif %}</p>
   <p><button class="primary" data-once>Send now</button> <button formaction="/invoices/{{ inv.id }}/send-test" title="Sends this exact email only to you, so you can see it first">Send test to me</button> <a class="btn" href="/invoices/{{ inv.id }}/pdf?inline=1" target="_blank">View PDF</a> <a class="btn" href="/invoices/{{ inv.id }}">Cancel</a></p>
 </form>
 {% endif %}

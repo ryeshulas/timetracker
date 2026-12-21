@@ -12,7 +12,7 @@
 <h2>Billing</h2>
 <div class="grid">
   <div><label>Billing cycle</label><select name="billing_cycle">{% for k,v in CYCLES.items() %}<option value="{{ k }}" {{ 'selected' if (p.billing_cycle if p else 'monthly')==k }}>{{ v }}</option>{% endfor %}</select></div>
-  <div><label>Hourly rate ($)</label><input type="number" step="0.01" name="hourly_rate" value="{{ p.hourly_rate if p else '' }}" placeholder="150"></div>
+  <div><label>Hourly rate ($)</label><input type="number" step="0.01" name="hourly_rate" value="{{ p.hourly_rate if p else '' }}" placeholder="150" {{ 'readonly title="Change the rate with a start date below"' if rates }}>{% if rates %}<div class="muted" style="font-size:12px">Set by the dated rate changes below.</div>{% endif %}</div>
   <div><label title="Date the next automatic invoice is created">Next billing date</label><input type="date" name="next_billing_date" value="{{ p.next_billing_date if p and p.next_billing_date else '' }}"><div class="muted" style="font-size:12px">Blank = use the client's invoice day. Not used for ad hoc.</div></div>
   <div><label title="Optional, for monthly or yearly projects">Flat fee per cycle</label><input type="number" step="0.01" name="fixed_fee" value="{{ p.fixed_fee if p and p.fixed_fee else '' }}"><div class="muted" style="font-size:12px">Optional. Monthly or yearly projects only.</div></div>
   <div><label>Starting invoice number</label><input type="number" min="1" name="start_invoice_number" value="{{ p.start_invoice_number if p else 1 }}"></div>

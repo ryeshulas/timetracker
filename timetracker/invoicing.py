@@ -89,6 +89,41 @@ def unbilled_expenses(project_id, before=None):
     return q(sql + " ORDER BY expense_date", args)
 
 
+BASE_DATE = "0000-01-01"
+
+
+def rate_history(project_id):
+    return q("SELECT * FROM project_rates WHERE project_id = ? ORDER BY effective_from", (project_id,))
+
+
+def rate_for(project_id, day, default=None):
+    """Hourly rate for work on this day. Without any rate changes it is the project's rate."""
+    r = q("""SELECT rate FROM project_rates WHERE project_id = ? AND effective_from <= ?
+             ORDER BY effective_from DESC LIMIT 1""", (project_id, str(day)), one=True)
+    if r:
+        return r["rate"]
+    if default is None:
+        p = q("SELECT hourly_rate FROM projects WHERE id = ?", (project_id,), one=True)
+        default = (p["hourly_rate"] if p else 0) or 0
+    return default
+
+
+def add_rate_change(project_id, rate, start):
+    """New rate for work from `start` on. Earlier work keeps the rate it had."""
+    if not q("SELECT 1 FROM project_rates WHERE project_id = ?", (project_id,), one=True):
+        cur = q("SELECT hourly_rate FROM projects WHERE id = ?", (project_id,), one=True)["hourly_rate"] or 0
+        ex("INSERT INTO project_rates(project_id, rate, effective_from) VALUES (?,?,?)", (project_id, cur, BASE_DATE))
+    ex("DELETE FROM project_rates WHERE project_id = ? AND effective_from = ?", (project_id, str(start)))
+    ex("INSERT INTO project_rates(project_id, rate, effective_from) VALUES (?,?,?)", (project_id, rate, str(start)))
+    sync_current_rates()
+
+
+def sync_current_rates():
+    """Keep each project's shown hourly rate equal to today's rate (future rate changes take over on their day)."""
+    for r in q("SELECT DISTINCT project_id FROM project_rates"):
+        ex("UPDATE projects SET hourly_rate = ? WHERE id = ?", (rate_for(r["project_id"], today()), r["project_id"]))
+
+
 def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_date=None,
                    auto=False, fixed_fee=None, fee_label=None, number=None, period=None, commit=True):
     db = get_db()
@@ -129,15 +164,20 @@ def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_da
         ).fetchall()
         groups = {}
         for r in rows:
-            key = " ".join((r["name"] or "").split()).lower()
-            g_ = groups.setdefault(key, {"name": r["name"].strip(), "secs": 0, "ids": [], "task_id": r["task_id"]})
+            rate = rate_for(project_id, r["entry_date"], p["hourly_rate"] or 0)
+            key = (" ".join((r["name"] or "").split()).lower(), rate)
+            g_ = groups.setdefault(key, {"name": r["name"].strip(), "secs": 0, "ids": [], "task_id": r["task_id"],
+                                         "rate": rate})
             g_["secs"] += r["seconds"]
             g_["ids"].append(r["id"])
+        names = [k[0] for k in groups]
         for g_ in groups.values():
+            split = names.count(" ".join(g_["name"].split()).lower()) > 1  # same task at two rates
+            desc = g_["name"] + (f" (at ${g_['rate']:,.2f}/hr)" if split else "")
             line_id = db.execute(
                 """INSERT INTO invoice_lines(invoice_id, kind, description, qty, unit_price, task_id, position)
                    VALUES (?, 'time', ?, ?, ?, ?, ?)""",
-                (inv_id, g_["name"], rounded_hours(g_["secs"]), p["hourly_rate"] or 0, g_["task_id"], pos),
+                (inv_id, desc, rounded_hours(g_["secs"]), g_["rate"], g_["task_id"], pos),
             ).lastrowid
             pos += 1
             m2 = ",".join("?" * len(g_["ids"]))

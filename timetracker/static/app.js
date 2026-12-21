@@ -182,14 +182,15 @@ document.addEventListener('submit', e => {
   function calc(){
     const groups = new Map();
     f.querySelectorAll('input[name=entry_id]:checked').forEach(c => {
-      const name = (c.dataset.task || '').trim(), key = name.replace(/\s+/g, ' ').toLowerCase();
-      const g = groups.get(key) || {name, secs: 0}; g.secs += parseInt(c.dataset.secs) || 0; groups.set(key, g);
+      const name = (c.dataset.task || '').trim(), r = parseFloat(c.dataset.rate || rate) || 0;
+      const key = name.replace(/\s+/g, ' ').toLowerCase() + '|' + r;
+      const g = groups.get(key) || {name, secs: 0, rate: r}; g.secs += parseInt(c.dataset.secs) || 0; groups.set(key, g);
     });
     const lines = [];
     const fee = f.querySelector('[name=include_fee]');
     if(fee && fee.checked){ const amt = parseFloat(f.querySelector('[name=fixed_fee]').value) || 0;
       if(amt) lines.push([f.querySelector('[name=fee_label]').value || 'Fee', '', '', amt]); }
-    groups.forEach(g => { const h = hrs(g.secs); lines.push([g.name, h.toFixed(2), money(rate), r2(h * rate)]); });
+    groups.forEach(g => { const h = hrs(g.secs); lines.push([g.name, h.toFixed(2), money(g.rate), r2(h * g.rate)]); });
     let exp = 0; f.querySelectorAll('input[name=expense_id]:checked').forEach(c => exp += parseFloat(c.dataset.amount) || 0);
     if(exp) lines.push(['Expenses', '', '', r2(exp)]);
     body.textContent = '';

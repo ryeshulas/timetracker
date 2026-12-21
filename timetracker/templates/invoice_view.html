@@ -2,6 +2,7 @@
 <div class="row noprint" style="justify-content:space-between;align-items:center">
   <h1>Invoice {{ inv.number }} <span class="badge {{ inv.status }}">{{ inv.status }}</span>{% if inv.auto_generated %} <span class="muted" style="font-size:13px">created automatically</span>{% endif %}</h1>
   <div>
+    {% if inv.status == 'sent' and inv.due_date and inv.due_date < today %}<a class="btn danger" href="/invoices/{{ inv.id }}/send?kind=reminder" title="Email a payment reminder with the invoice attached">⏰ Send reminder</a>{% endif %}
     {% if inv.status != 'cancelled' %}<a class="btn primary" href="/invoices/{{ inv.id }}/send" title="{{ 'Email this invoice from your mailbox' if mail_ok else 'Set up email in Settings first' }}">✉ Send invoice</a>{% endif %}
     <a class="btn" href="/invoices/{{ inv.id }}/print" target="_blank">Print</a>
     <a class="btn" href="/invoices/{{ inv.id }}/pdf?inline=1" target="_blank">View PDF</a>
@@ -64,7 +65,7 @@
 {% endif %}
 <form method="post" action="/invoices/{{ inv.id }}/delete" class="noprint" data-confirm="Click again to delete invoice" style="margin-top:12px"><button class="danger">Delete invoice</button></form>
 {% if emails %}<div class="card noprint"><h2 style="margin-top:0">Emails</h2><table><tbody>
-{% for m in emails %}<tr><td style="white-space:nowrap">{{ m.sent_at[:16] }} UTC</td><td>{% if m.ok %}<span class="badge paid">sent</span>{% else %}<span class="badge cancelled" title="{{ m.error }}">failed</span>{% endif %}</td>
+{% for m in emails %}<tr><td style="white-space:nowrap">{{ m.sent_at[:16] }} UTC</td><td>{% if m.ok %}<span class="badge paid">{{ 'auto reminder' if m.kind == 'reminder-auto' else ('reminder' if m.kind == 'reminder' else 'sent') }}</span>{% else %}<span class="badge cancelled" title="{{ m.error }}">failed</span>{% endif %}</td>
 <td>To {{ m.to_addrs }}{% if m.cc_addrs %}, cc {{ m.cc_addrs }}{% endif %}<div class="muted" style="font-size:12px">{{ m.subject }}{% if m.files %} · {{ m.files }}{% endif %}{% if not m.ok %} · {{ m.error }}{% endif %}</div></td></tr>{% endfor %}
 </tbody></table></div>{% endif %}
 <div class="noprint">{% with upload_url='/invoices/%d/files'|format(inv.id), back='/invoices/%d'|format(inv.id) %}{% include "_attachments.html" %}{% endwith %}

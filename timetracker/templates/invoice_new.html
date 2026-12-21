@@ -24,7 +24,7 @@
   <input type="hidden" name="project_id" value="{{ pid }}"><input type="hidden" name="create" value="1">
   <b>2. Pick entries</b> <span class="muted">— unbilled time for {{ p.name }}{% if p.client_name %} ({{ p.client_name }}){% endif %} at {{ p.hourly_rate|money }}/hr</span>
   <table style="margin-top:8px"><thead><tr><th><input type="checkbox" data-check-all="entry_id" checked></th><th>Client</th><th>Project</th><th>Task</th><th>Date</th><th>Start</th><th>End</th><th class="num">Time</th></tr></thead><tbody>
-  {% for e in entries %}<tr><td><input type="checkbox" name="entry_id" value="{{ e.id }}" checked data-task="{{ e.task_name }}" data-secs="{{ e.seconds }}"></td><td>{{ p.client_name or '' }}</td><td>{{ p.name }}</td><td>{{ e.task_name }}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>
+  {% for e in entries %}<tr><td><input type="checkbox" name="entry_id" value="{{ e.id }}" checked data-task="{{ e.task_name }}" data-secs="{{ e.seconds }}" data-rate="{{ rate_of(e.entry_date) }}"></td><td>{{ p.client_name or '' }}</td><td>{{ p.name }}</td><td>{{ e.task_name }}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>
   {% else %}<tr><td colspan="8" class="muted">No unbilled time matches.</td></tr>{% endfor %}
   </tbody>{% if entries %}<tfoot><tr><td colspan="7">Total</td><td class="num">{{ entries|sum(attribute='seconds')|hm }}</td></tr></tfoot>{% endif %}</table>
   {% if expenses %}

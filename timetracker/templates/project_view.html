@@ -49,6 +49,17 @@
 {% elif tab=='settings' %}
 <form method="post" action="/projects/{{ p.id }}/edit" class="card">{% include "_project_fields.html" %}<input type="hidden" name="tab" value="settings">
 <p class="muted">Next invoice number: {{ next_number }}</p><p><button class="primary">Save project</button></p></form>
+<div class="card"><h2 style="margin-top:0">Rate changes</h2>
+<p class="muted" style="font-size:13px;margin-top:0">Give a new hourly rate and the day it starts. Work dated before that day keeps the old rate, even if it hasn't been invoiced yet. If an invoice covers both, the task gets one line for each rate.</p>
+{% if rates %}<table style="max-width:520px"><thead><tr><th>Starting</th><th class="num">Rate</th><th></th></tr></thead><tbody>
+{% for r in rates %}<tr><td>{{ 'From the start' if r.effective_from == base_date else r.effective_from|longdate }}{% if r.effective_from > today %} <span class="badge sent">upcoming</span>{% endif %}</td><td class="num">{{ r.rate|money }}/hr</td>
+<td class="right">{% if r.effective_from != base_date %}<form method="post" action="/projects/{{ p.id }}/rates/{{ r.id }}/delete" style="margin:0" data-confirm="Click again to remove"><button class="sm danger">Remove</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+<form method="post" action="/projects/{{ p.id }}/rates" class="row" style="margin-top:10px">
+  <div style="width:150px"><label>New rate ($/hr)</label><input type="number" step="0.01" name="rate" required></div>
+  <div style="width:170px"><label>Starting</label><input type="date" name="start" value="{{ today }}" required></div>
+  <button class="primary">Add rate change</button>
+</form></div>
 <form method="post" action="/projects/{{ p.id }}/delete" data-confirm="Click again to delete everything"><button class="danger">Delete project</button></form>
 {% endif %}
 </div>

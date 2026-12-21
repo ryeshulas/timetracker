@@ -183,8 +183,11 @@ def create_app():
             while True:
                 try:
                     with app.app_context():
+                        invoicing.sync_current_rates()
                         if backups.due():
                             backups.run("nightly")
+                        if 8 <= datetime.now().hour < 18:  # reminders go out during business hours
+                            auto_reminders()
                 except Exception as e:  # noqa: BLE001 - recorded in settings; shown in the app
                     app.logger.warning("Backup failed: %s", e)
                 time.sleep(300)
@@ -325,16 +328,17 @@ def create_app():
         start, end = month_bounds(today().year, today().month)
         groups = {}
         for e in invoicing.unbilled_entries(p["id"], start.isoformat(), end.isoformat()):
-            key = " ".join((e["task_name"] or "").split()).lower()
+            key = (" ".join((e["task_name"] or "").split()).lower(),
+                   invoicing.rate_for(p["id"], e["entry_date"], p["hourly_rate"] or 0))
             groups[key] = groups.get(key, 0) + e["seconds"]
         hrs = round(sum(invoicing.rounded_hours(s) for s in groups.values()), 2)
-        rate = p["hourly_rate"] or 0
+        rate = invoicing.rate_for(p["id"], end, p["hourly_rate"] or 0)  # for extra hours later this month
         fee = (p["fixed_fee"] or 0) if p["billing_cycle"] == "monthly" else 0
         last_inv = q("SELECT MAX(id) FROM invoices WHERE project_id = ?", (p["id"],), one=True)[0] or 0
         return {"label": start.strftime("%B"), "hours": hrs, "rate": rate, "fee": fee,
                 # changes when the month changes or a new invoice is made, which clears the expected extra hours
                 "reset": f"{start.strftime('%Y-%m')}-{last_inv}",
-                "amount": round(sum(round(invoicing.rounded_hours(s) * rate, 2) for s in groups.values()) + fee, 2)}
+                "amount": round(sum(round(invoicing.rounded_hours(s) * k[1], 2) for k, s in groups.items()) + fee, 2)}
 
     def _unpaid_invoices(pid):
         """Sent invoices that aren't paid yet, oldest first, labelled by the month they cover."""
@@ -353,10 +357,13 @@ def create_app():
         projects = project_list(open_only=True)
         summary = []
         for p in projects:
-            months = q("""SELECT strftime('%Y-%m', e.entry_date) AS ym, SUM(e.seconds) AS secs
-                          FROM time_entries e JOIN tasks k ON k.id = e.task_id
-                          WHERE k.project_id = ? AND e.invoice_id IS NULL AND e.imported_state IS NULL
-                          GROUP BY ym ORDER BY ym DESC""", (p["id"],))
+            by_month = {}
+            for e in q("""SELECT e.entry_date, e.seconds FROM time_entries e JOIN tasks k ON k.id = e.task_id
+                          WHERE k.project_id = ? AND e.invoice_id IS NULL AND e.imported_state IS NULL""", (p["id"],)):
+                m = by_month.setdefault(e["entry_date"][:7], {"ym": e["entry_date"][:7], "secs": 0, "amount": 0.0})
+                m["secs"] += e["seconds"]
+                m["amount"] += e["seconds"] / 3600 * invoicing.rate_for(p["id"], e["entry_date"], p["hourly_rate"] or 0)
+            months = sorted(by_month.values(), key=lambda m: m["ym"], reverse=True)
             exp = q("SELECT COALESCE(SUM(amount),0) AS a FROM expenses WHERE project_id = ? AND invoice_id IS NULL",
                     (p["id"],), one=True)["a"]
             summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B '%y"),
@@ -388,6 +395,8 @@ def create_app():
     def settings_page():
         keys = ["my_name", "my_address1", "my_address2", "my_phone", "my_email", "invoice_footer",
                 "email_subject", "email_body", "email_signature", "email_bcc_me",
+                "reminder_subject", "reminder_body", "reminder_auto", "reminder_after_days", "reminder_every_days",
+                "reminder_max",
                 "invoice_number_width", "rounding_minutes"]
         if request.method == "POST":
             for k in keys:
@@ -424,6 +433,27 @@ def create_app():
             flash(f"Backup saved: {path}", "ok")
         except Exception as e:  # noqa: BLE001
             flash(f"Backup failed: {e}", "err")
+        return redirect(url_for("settings_page") + "#backup")
+
+    @app.route("/backup/restore", methods=["POST"])
+    def backup_restore():
+        f = request.files.get("file")
+        name = form("name")
+        try:
+            if f and f.filename:
+                safety = backups.restore(io.BytesIO(f.read()), f.filename)
+                label = f.filename
+            elif name:
+                path = backups.folder() / Path(name).name  # only files in the backup folder
+                if not path.is_file():
+                    raise RuntimeError("That backup file wasn't found.")
+                safety = backups.restore(path, path.name)
+                label = path.name
+            else:
+                raise RuntimeError("Choose a backup to restore.")
+            flash(f"Restored {label}. Your data from just before the restore was saved as {safety}.", "ok")
+        except Exception as e:  # noqa: BLE001
+            flash(f"Restore failed, nothing was changed: {e}", "err")
         return redirect(url_for("settings_page") + "#backup")
 
     @app.route("/backup/settings", methods=["POST"])
@@ -586,6 +616,9 @@ def create_app():
         if not vals[1]:
             flash("Project name is required.", "err")
             return None
+        if pid and invoicing.rate_history(pid):
+            # with rate changes on file, the rate is managed by the dated list, not this field
+            vals = (*vals[:6], invoicing.rate_for(pid, today()), *vals[7:])
         if pid:
             ex("""UPDATE projects SET client_id=?, name=?, start_date=?, end_date=?, billing_cycle=?, next_billing_date=?,
                   hourly_rate=?, fixed_fee=?, start_invoice_number=?, status=?, is_test=?, notes=?, color=? WHERE id=?""",
@@ -604,6 +637,27 @@ def create_app():
                 return redirect(url_for("project_view", pid=pid))
         return render_template("project_form.html", p=None, clients=q("SELECT * FROM clients ORDER BY name"),
                                today=today().isoformat())
+
+    @app.route("/projects/<int:pid>/rates", methods=["POST"])
+    def project_rate_add(pid):
+        get_or_404("SELECT id FROM projects WHERE id = ?", pid)
+        rate, start = num("rate"), parse_date(form("start"))
+        if rate is None or not start:
+            flash("Enter the new rate and the date it starts.", "err")
+        else:
+            invoicing.add_rate_change(pid, rate, start.isoformat())
+            flash(f"New rate {money(rate)}/hr for work from {long_date(start)} on. Earlier work keeps its rate.", "ok")
+        return redirect(url_for("project_view", pid=pid, tab="settings"))
+
+    @app.route("/projects/<int:pid>/rates/<int:rid>/delete", methods=["POST"])
+    def project_rate_delete(pid, rid):
+        ex("DELETE FROM project_rates WHERE id = ? AND project_id = ? AND effective_from != ?",
+           (rid, pid, invoicing.BASE_DATE))
+        if q("SELECT COUNT(*) FROM project_rates WHERE project_id = ?", (pid,), one=True)[0] <= 1:
+            ex("DELETE FROM project_rates WHERE project_id = ?", (pid,))  # only the starting rate is left
+        invoicing.sync_current_rates()
+        flash("Rate change removed.", "ok")
+        return redirect(url_for("project_view", pid=pid, tab="settings"))
 
     @app.route("/projects/<int:pid>")
     def project_view(pid):
@@ -627,7 +681,8 @@ def create_app():
                                entries=entries, tasks=tasks, state=state,
                                invoices=invoices, inv_totals=inv_totals,
                                clients=q("SELECT * FROM clients ORDER BY name"),
-                               next_number=invoicing.next_invoice_number(pid), today=today().isoformat())
+                               next_number=invoicing.next_invoice_number(pid), today=today().isoformat(),
+                               rates=invoicing.rate_history(pid), base_date=invoicing.BASE_DATE)
 
     @app.route("/projects/<int:pid>/edit", methods=["POST"])
     def project_edit(pid):
@@ -1068,6 +1123,7 @@ def create_app():
         return render_template("invoice_new.html", projects=projects, pid=pid, p=p, entries=entries, expenses=expenses,
                                tasks=tasks, f=f, today=today().isoformat(), due=due,
                                rounding=settings().get("rounding_minutes") or "0", quick=_quick_ranges(),
+                               rate_of=lambda d: invoicing.rate_for(pid, d, (p["hourly_rate"] if p else 0) or 0),
                                number=invoicing.next_invoice_number(pid) if pid else "")
 
     def _quick_ranges():
@@ -1112,54 +1168,105 @@ def create_app():
         values = {"number": inv["number"], "total": money(t["total"]), "due_date": long_date(inv["due_date"]),
                   "invoice_date": long_date(inv["invoice_date"]), "client": client["name"] if client else "",
                   "project": project["name"] if project else "", "my_name": me.get("my_name") or "",
-                  "period": f" ({period})" if period else "", "period_text": period}
+                  "period": f" ({period})" if period else "", "period_text": period,
+                  "days_overdue": str(max(0, (today() - (parse_date(inv["due_date"]) or today())).days))}
         out = template or ""
         for k, v in values.items():
             out = out.replace("{" + k + "}", str(v))
         return out
 
+    def _attachments_for(inv, client, project, t, v):
+        s = settings()
+        files = []
+        if v.get("attach_pdf"):
+            files.append((_filename(inv, client, "pdf"), to_pdf(inv, client, project, s, t), "application/pdf"))
+        if v.get("attach_xlsx"):
+            files.append((_filename(inv, client, "xlsx"), to_xlsx(inv, client, project, s, t),
+                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        return files
+
+    def _deliver(iid, v, kind):
+        """Send an invoice or reminder email and log it. Raises with a friendly message on failure."""
+        inv, client, project, t = _invoice_bundle(iid)
+        to, cc = mailer.split_addresses(v.get("to")), mailer.split_addresses(v.get("cc"))
+        bcc = [mailer.config()["user"]] if v.get("bcc_me") else []
+        files = _attachments_for(inv, client, project, t, v)
+        subject, body = v.get("subject") or "", v.get("body") or ""
+        try:
+            mailer.send(to, subject, body, cc=cc, bcc=bcc, attachments=files)
+        except Exception as e:
+            ex("""INSERT INTO email_log(invoice_id, to_addrs, cc_addrs, subject, body, files, ok, error, kind)
+                  VALUES (?,?,?,?,?,?,0,?,?)""", (iid, ", ".join(to), ", ".join(cc), subject, body,
+                                                  ", ".join(f[0] for f in files), mailer.friendly_error(e), kind))
+            raise RuntimeError(mailer.friendly_error(e)) from e
+        ex("""INSERT INTO email_log(invoice_id, to_addrs, cc_addrs, subject, body, files, ok, kind)
+              VALUES (?,?,?,?,?,?,1,?)""", (iid, ", ".join(to), ", ".join(cc), subject, body,
+                                            ", ".join(f[0] for f in files), kind))
+        if kind == "invoice" and inv["status"] == "created":
+            invoicing.set_status(iid, "sent")
+        return to + cc
+
     @app.route("/invoices/<int:iid>/send", methods=["GET", "POST"])
     def invoice_send(iid):
         inv, client, project, t = _invoice_bundle(iid)
-        s = settings()
+        kind = "reminder" if (request.values.get("kind") or request.values.get("reminder")) in ("reminder", "1") else "invoice"
         if request.method == "POST":
-            to, cc = mailer.split_addresses(form("to")), mailer.split_addresses(form("cc"))
-            bcc = [mailer.config()["user"]] if request.form.get("bcc_me") else []
-            files = []
-            if request.form.get("attach_pdf"):
-                files.append((_filename(inv, client, "pdf"), to_pdf(inv, client, project, s, t), "application/pdf"))
-            if request.form.get("attach_xlsx"):
-                files.append((_filename(inv, client, "xlsx"), to_xlsx(inv, client, project, s, t),
-                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
-            subject, body = form("subject"), request.form.get("body", "")
             try:
-                mailer.send(to, subject, body, cc=cc, bcc=bcc, attachments=files)
-            except Exception as e:  # noqa: BLE001 - log and show the reason
-                ex("""INSERT INTO email_log(invoice_id, to_addrs, cc_addrs, subject, body, files, ok, error)
-                      VALUES (?,?,?,?,?,?,0,?)""", (iid, ", ".join(to), ", ".join(cc), subject, body,
-                                                    ", ".join(f[0] for f in files), mailer.friendly_error(e)))
-                flash("Not sent: " + mailer.friendly_error(e), "err")
+                sent_to = _deliver(iid, request.form, kind)
+            except RuntimeError as e:
+                flash("Not sent: " + str(e), "err")
                 return render_template("invoice_send.html", inv=inv, client=client, t=t, mail_ok=mailer.configured(),
-                                       sender=mailer.sender(), v=request.form)
-            ex("""INSERT INTO email_log(invoice_id, to_addrs, cc_addrs, subject, body, files, ok)
-                  VALUES (?,?,?,?,?,?,1)""", (iid, ", ".join(to), ", ".join(cc), subject, body,
-                                              ", ".join(f[0] for f in files)))
-            if inv["status"] == "created":
-                invoicing.set_status(iid, "sent")
-            flash(f"Invoice {inv['number']} sent to {', '.join(to + cc)}.", "ok")
+                                       sender=mailer.sender(), v=request.form, kind=kind)
+            what = "Reminder for invoice" if kind == "reminder" else "Invoice"
+            flash(f"{what} {inv['number']} sent to {', '.join(sent_to)}.", "ok")
             return redirect(url_for("invoice_view", iid=iid))
         return render_template("invoice_send.html", inv=inv, client=client, t=t, mail_ok=mailer.configured(),
-                               sender=mailer.sender(), v=_default_email(inv, client, project, t))
+                               sender=mailer.sender(), v=_default_email(inv, client, project, t, kind), kind=kind)
 
-    def _default_email(inv, client, project, t):
+    def _default_email(inv, client, project, t, kind="invoice"):
         from .db import DEFAULT_SETTINGS
         s = settings()
-        body = _fill(s.get("email_body") or DEFAULT_SETTINGS["email_body"], inv, client, project, t)
+        pre = "reminder" if kind == "reminder" else "email"
+        body = _fill(s.get(pre + "_body") or DEFAULT_SETTINGS[pre + "_body"], inv, client, project, t)
         if (s.get("email_signature") or "").strip():
             body = body.rstrip() + "\n\n" + s["email_signature"].strip()
         return {"to": ", ".join(_invoice_recipients(inv, client)), "cc": "",
-                "subject": _fill(s.get("email_subject") or DEFAULT_SETTINGS["email_subject"], inv, client, project, t),
+                "subject": _fill(s.get(pre + "_subject") or DEFAULT_SETTINGS[pre + "_subject"], inv, client, project, t),
                 "body": body, "attach_pdf": "1", "bcc_me": "1" if s.get("email_bcc_me") == "1" else ""}
+
+    def auto_reminders():
+        """Email overdue invoices automatically when turned on in Settings. Returns the invoice numbers reminded."""
+        s = settings()
+        if s.get("reminder_auto") != "1" or not mailer.configured():
+            return []
+        try:
+            after, every, most = (int(s.get("reminder_after_days") or 3), int(s.get("reminder_every_days") or 7),
+                                  int(s.get("reminder_max") or 3))
+        except ValueError:
+            return []
+        done = []
+        for inv in q("""SELECT i.* FROM invoices i LEFT JOIN projects p ON p.id = i.project_id
+                        WHERE i.status = 'sent' AND i.due_date IS NOT NULL AND COALESCE(p.is_test, 0) = 0"""):
+            due = parse_date(inv["due_date"])
+            if not due or (today() - due).days < after:
+                continue
+            sent = q("""SELECT COUNT(*) AS n, MAX(sent_at) AS last FROM email_log
+                        WHERE invoice_id = ? AND ok = 1 AND kind IN ('reminder', 'reminder-auto')""", (inv["id"],), one=True)
+            if sent["n"] >= most:
+                continue
+            if sent["last"] and (today() - parse_date(sent["last"][:10])).days < every:
+                continue
+            _, client, project, t = _invoice_bundle(inv["id"])
+            v = _default_email(inv, client, project, t, "reminder")
+            if not v["to"]:
+                continue
+            try:
+                _deliver(inv["id"], v, "reminder-auto")
+                done.append(inv["number"])
+            except RuntimeError as e:
+                app.logger.warning("Automatic reminder for %s failed: %s", inv["number"], e)
+        return done
+    app.auto_reminders = auto_reminders
 
     @app.route("/invoices/<int:iid>/send-test", methods=["POST"])
     def invoice_send_test(iid):

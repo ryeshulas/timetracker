@@ -22,6 +22,16 @@
   <label style="margin-top:8px">Message</label><textarea name="email_body" rows="7">{{ s.email_body or '' }}</textarea>
   <label style="margin-top:8px">Signature (added under the message)</label><textarea name="email_signature" rows="4">{{ s.email_signature or '' }}</textarea>
   <label class="inline" style="margin-top:8px"><input type="checkbox" name="email_bcc_me" value="1" {{ 'checked' if s.email_bcc_me == '1' }}> Send me a copy of each invoice email by default</label>
+  <h2>Payment reminders</h2>
+  <p class="muted" style="font-size:12px;margin-top:0">For overdue invoices. Besides the fields above you can use {days_overdue}. Every overdue invoice has a "Send reminder" button; turn on automatic reminders to have them go out by themselves, between 8 AM and 6 PM, to the same addresses as the invoice (never for test projects).</p>
+  <label>Reminder subject</label><input name="reminder_subject" value="{{ s.reminder_subject or '' }}">
+  <label style="margin-top:8px">Reminder message</label><textarea name="reminder_body" rows="7">{{ s.reminder_body or '' }}</textarea>
+  <label class="inline" style="margin-top:8px"><input type="checkbox" name="reminder_auto" value="1" {{ 'checked' if s.reminder_auto == '1' }}> Send reminders automatically</label>
+  <div class="grid" style="margin-top:6px">
+    <div><label>First reminder (days after due)</label><input type="number" min="0" max="90" name="reminder_after_days" value="{{ s.reminder_after_days or 3 }}"></div>
+    <div><label>Then every (days)</label><input type="number" min="1" max="90" name="reminder_every_days" value="{{ s.reminder_every_days or 7 }}"></div>
+    <div><label>Most reminders per invoice</label><input type="number" min="1" max="10" name="reminder_max" value="{{ s.reminder_max or 3 }}"></div>
+  </div>
   <h2>Sign-in</h2>
   <div class="grid"><div><label>New password (leave blank to keep)</label><input type="password" name="new_password" autocomplete="new-password"></div></div>
   <p><button class="primary">Save settings</button></p>
@@ -70,7 +80,11 @@ SMTP_FROM_NAME=Your Name</pre></li>
 <p class="muted" style="font-size:12px">To use your NAS share, set <code>BACKUP_DIR</code> in the <code>.env</code> file to the share's path on the server (for example <code>BACKUP_DIR=/mnt/nas/timetracker</code>) and run <code>docker compose up -d</code>. It then shows up here as <code>{{ nas_root }}</code>. The share must be writable by user id 1000 (or the <code>PUID</code> you set).</p>
 <form method="post" action="/backup/now" style="display:inline"><button>Back up now</button></form>
 <a class="btn" href="/export/all.xlsx">Export all data to Excel</a> <a class="btn" href="/import">Import from another app</a>
-{% if bk_files %}<table style="margin-top:10px"><thead><tr><th>Recent backups in {{ bk_folder }}</th><th class="num">Size</th></tr></thead><tbody>
-{% for f in bk_files %}<tr><td>{{ f.name }}</td><td class="num">{{ ((f.stat().st_size) / 1048576)|round(1) }} MB</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% if bk_files %}<table style="margin-top:10px"><thead><tr><th>Recent backups in {{ bk_folder }}</th><th class="num">Size</th><th></th></tr></thead><tbody>
+{% for f in bk_files %}<tr><td>{{ f.name }}</td><td class="num">{{ ((f.stat().st_size) / 1048576)|round(1) }} MB</td>
+<td class="right"><form method="post" action="/backup/restore" style="margin:0" data-confirm="Click again to replace all data"><input type="hidden" name="name" value="{{ f.name }}"><button class="sm edit">Restore</button></form></td></tr>{% endfor %}</tbody></table>{% endif %}
+<form method="post" action="/backup/restore" enctype="multipart/form-data" class="row" style="margin-top:10px;align-items:center" data-confirm="Click again to replace all data">
+  <span>Restore from a backup file on this computer:</span><div class="field"><input type="file" name="file" accept=".zip" required></div><button class="edit">Restore file</button></form>
+<p class="muted" style="font-size:12px">Restoring replaces all current data (and the sign-in password) with what's in the backup. A backup of your current data is saved first, so a restore can be undone.</p>
 </div>
 {% endblock %}

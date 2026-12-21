@@ -153,6 +153,23 @@ CREATE TABLE IF NOT EXISTS timers (
     adjust_seconds INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS project_rates (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    rate REAL NOT NULL,
+    effective_from TEXT NOT NULL      -- work dated on/after this day bills at this rate
+);
+
+CREATE TABLE IF NOT EXISTS business_expenses (
+    id INTEGER PRIMARY KEY,
+    expense_date TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT,
+    amount REAL NOT NULL DEFAULT 0,
+    notes TEXT,
+    receipt_file TEXT
+);
+
 CREATE TABLE IF NOT EXISTS payment_notices (
     id INTEGER PRIMARY KEY,
     message_id TEXT UNIQUE,
@@ -216,6 +233,14 @@ DEFAULT_SETTINGS = {
                    "Please let me know if you have any questions.\n\nThank you,\n{my_name}"),
     "email_signature": "",
     "email_bcc_me": "0",
+    "reminder_subject": "Reminder: invoice {number} is past due",
+    "reminder_body": ("Hello,\n\nThis is a friendly reminder that invoice {number}{period} for {total} was due on "
+                      "{due_date} ({days_overdue} days ago). A copy is attached.\n\nIf it has already been paid, "
+                      "please disregard this note. Thank you!\n\n{my_name}"),
+    "reminder_auto": "0",
+    "reminder_after_days": "3",
+    "reminder_every_days": "7",
+    "reminder_max": "3",
     "billpay_enabled": "0",
     "backup_hour": "2",
     "backup_keep": "30",
@@ -259,6 +284,8 @@ MIGRATIONS = [
     ("tasks", "recur_start", "TEXT"),
     ("tasks", "next_due", "TEXT"),
     ("tasks", "completed_at", "TEXT"),
+    ("expenses", "category", "TEXT"),
+    ("email_log", "kind", "TEXT"),
 ]
 
 

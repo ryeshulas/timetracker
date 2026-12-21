@@ -72,6 +72,10 @@ def run(reason="nightly"):
         if problem:
             raise RuntimeError(problem)
         name = f"{PREFIX}{now.strftime('%Y-%m-%d-%H%M')}.zip"
+        n = 2
+        while (target_dir / name).exists():  # never overwrite an earlier backup from the same minute
+            name = f"{PREFIX}{now.strftime('%Y-%m-%d-%H%M')}-{n}.zip"
+            n += 1
         final = target_dir / name
         tmp_zip = target_dir / (name + ".part")
         with tempfile.TemporaryDirectory() as td:
@@ -98,7 +102,8 @@ def run(reason="nightly"):
     except Exception as e:
         _set("backup_last_error", f"{now.strftime('%Y-%m-%d %H:%M')}: {e}")
         try:
-            (target_dir / (f"{PREFIX}{now.strftime('%Y-%m-%d-%H%M')}.zip.part")).unlink(missing_ok=True)
+            for part in target_dir.glob(f"{PREFIX}*.zip.part"):
+                part.unlink(missing_ok=True)
         except OSError:
             pass
         raise
@@ -114,7 +119,7 @@ def keep():
 def existing(target_dir=None):
     d = Path(target_dir or folder())
     try:
-        return sorted(d.glob(f"{PREFIX}*.zip"), reverse=True)
+        return sorted(d.glob(f"{PREFIX}*.zip"), key=lambda f: (f.stat().st_mtime, f.name), reverse=True)
     except OSError:
         return []
 
@@ -161,3 +166,54 @@ def status():
             pass
     return {"last_ok": last_ok, "file": s.get("backup_last_file") or "", "error": s.get("backup_last_error") or "",
             "stale": stale}
+
+
+def restore(zip_source, label="backup"):
+    """Replace the current data with a backup zip (path or file-like). A safety backup of the current data is made
+    first. Returns the path of that safety backup."""
+    try:
+        z = zipfile.ZipFile(zip_source)
+    except zipfile.BadZipFile as e:
+        raise RuntimeError("That file isn't a Time Tracker backup (not a zip file).") from e
+    with z:
+        if "timetracker.db" not in z.namelist():
+            raise RuntimeError("That zip doesn't contain timetracker.db, so it isn't a Time Tracker backup.")
+        with tempfile.TemporaryDirectory() as td:
+            db_file = Path(td) / "restore.db"
+            db_file.write_bytes(z.read("timetracker.db"))
+            src = sqlite3.connect(db_file)
+            try:
+                tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            except sqlite3.DatabaseError as e:
+                src.close()
+                raise RuntimeError("The database in that backup is damaged.") from e
+            if not {"projects", "time_entries", "invoices"} <= tables:
+                src.close()
+                raise RuntimeError("The database in that backup doesn't look like Time Tracker data.")
+            # safety copy of what's there now, in the normal backup folder (or the data folder if that fails)
+            try:
+                safety = run(f"before restoring {label}")
+            except Exception:  # noqa: BLE001
+                d = default_folder()
+                d.mkdir(parents=True, exist_ok=True)
+                safety = d / f"{PREFIX}before-restore-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}.db"
+                dst = sqlite3.connect(safety)
+                get_db().backup(dst)
+                dst.close()
+            live = get_db()
+            live.commit()
+            src.backup(live)  # copies the backup's pages over the live database in one step
+            src.close()
+        base = data_dir().resolve()
+        for name in z.namelist():
+            top = name.split("/", 1)[0]
+            if top not in ("attachments", "receipts") or name.endswith("/"):
+                continue
+            target = (base / name).resolve()
+            if base not in target.parents:  # ignore anything trying to escape the data folder
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(name))
+    from .db import init_db
+    init_db()  # bring an older backup up to the current version
+    return safety
