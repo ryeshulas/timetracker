@@ -960,21 +960,9 @@ def create_app():
                        WHERE e.invoice_id = ? ORDER BY e.entry_date, e.start_time""", (iid,))
         recipients = q("""SELECT * FROM contacts WHERE client_id = ? AND receive_invoices = 1""",
                        (inv["client_id"],)) if inv["client_id"] else []
-        from urllib.parse import quote
-        mailto = None
-        addresses = [r["invoice_email"] for r in recipients if r["invoice_email"]]
-        if client and client["invoice_email"]:
-            addresses.insert(0, client["invoice_email"])
-        addresses = list(dict.fromkeys(addresses))
-        if addresses:
-            me = settings()
-            subject = f"Invoice {inv['number']}" + (f" - {inv['period_label']}" if inv["period_label"] else "")
-            body = (f"Hello,\n\nPlease find attached invoice {inv['number']} for {money(t['total'])}, "
-                    f"due {long_date(inv['due_date'])}.\n\nThank you,\n{me.get('my_name') or ''}")
-            mailto = ("mailto:" + ",".join(quote(a) for a in addresses)
-                      + f"?subject={quote(subject)}&body={quote(body)}")
+        addresses = _invoice_recipients(inv, client)
         return render_template("invoice_view.html", inv=inv, client=client, project=project, t=t, entries=entries,
-                               recipients=recipients, mailto=mailto, addresses=addresses, edit=request.args.get("edit") == "1",
+                               recipients=recipients, addresses=addresses, my_address=mailer.config()["user"], edit=request.args.get("edit") == "1",
                                files=attachments.for_("invoice_id", iid), mail_ok=mailer.configured(),
                                emails=q("SELECT * FROM email_log WHERE invoice_id = ? ORDER BY id DESC", (iid,)),
                                today=today().isoformat())
@@ -1029,16 +1017,48 @@ def create_app():
                 invoicing.set_status(iid, "sent")
             flash(f"Invoice {inv['number']} sent to {', '.join(to + cc)}.", "ok")
             return redirect(url_for("invoice_view", iid=iid))
+        return render_template("invoice_send.html", inv=inv, client=client, t=t, mail_ok=mailer.configured(),
+                               sender=mailer.sender(), v=_default_email(inv, client, project, t))
+
+    def _default_email(inv, client, project, t):
         from .db import DEFAULT_SETTINGS
+        s = settings()
         body = _fill(s.get("email_body") or DEFAULT_SETTINGS["email_body"], inv, client, project, t)
         if (s.get("email_signature") or "").strip():
             body = body.rstrip() + "\n\n" + s["email_signature"].strip()
-        v = {"to": ", ".join(_invoice_recipients(inv, client)), "cc": "",
-             "subject": _fill(s.get("email_subject") or DEFAULT_SETTINGS["email_subject"], inv, client, project, t),
-             "body": body,
-             "attach_pdf": "1", "bcc_me": "1" if s.get("email_bcc_me") == "1" else ""}
-        return render_template("invoice_send.html", inv=inv, client=client, t=t, mail_ok=mailer.configured(),
-                               sender=mailer.sender(), v=v)
+        return {"to": ", ".join(_invoice_recipients(inv, client)), "cc": "",
+                "subject": _fill(s.get("email_subject") or DEFAULT_SETTINGS["email_subject"], inv, client, project, t),
+                "body": body, "attach_pdf": "1", "bcc_me": "1" if s.get("email_bcc_me") == "1" else ""}
+
+    @app.route("/invoices/<int:iid>/send-test", methods=["POST"])
+    def invoice_send_test(iid):
+        """Email the invoice to yourself exactly as the client would get it. Changes nothing on the invoice."""
+        inv, client, project, t = _invoice_bundle(iid)
+        s = settings()
+        from_screen = "subject" in request.form
+        v = request.form if from_screen else _default_email(inv, client, project, t)
+        me = mailer.config()["user"]
+        would = mailer.split_addresses(v.get("to")) + mailer.split_addresses(v.get("cc"))
+        files = []
+        if v.get("attach_pdf"):
+            files.append((_filename(inv, client, "pdf"), to_pdf(inv, client, project, s, t), "application/pdf"))
+        if v.get("attach_xlsx"):
+            files.append((_filename(inv, client, "xlsx"), to_xlsx(inv, client, project, s, t),
+                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        subject = "[Test] " + (v.get("subject") or "")
+        note = ("TEST COPY, sent only to you. The real email would go to: "
+                + (", ".join(would) if would else "(no addresses set for this client)") + "\n" + "-" * 40 + "\n\n")
+        try:
+            mailer.send([me], subject, note + (v.get("body") or ""), attachments=files)
+            ex("""INSERT INTO email_log(invoice_id, to_addrs, subject, body, files, ok) VALUES (?,?,?,?,?,1)""",
+               (iid, me, subject, v.get("body"), ", ".join(f[0] for f in files)))
+            flash(f"Test copy sent to {me}. The invoice wasn't changed or sent to the client.", "ok")
+        except Exception as e:  # noqa: BLE001 - show the reason
+            flash("Test copy not sent: " + mailer.friendly_error(e), "err")
+        if from_screen:
+            return render_template("invoice_send.html", inv=inv, client=client, t=t, mail_ok=mailer.configured(),
+                                   sender=mailer.sender(), v=request.form)
+        return redirect(url_for("invoice_view", iid=iid))
 
     @app.route("/invoices/<int:iid>/print")
     def invoice_print(iid):

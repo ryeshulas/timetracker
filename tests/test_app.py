@@ -340,7 +340,7 @@ def test_ui_changes(client):
     assert b"call back Tuesday" in client.get("/?view=board").data
     client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"]})
-    assert b"ap@acme.test,jo%40acme.test" in client.get("/invoices/1").data or b"ap%40acme.test,jo%40acme.test" in client.get("/invoices/1").data
+    assert b"ap@acme.test, jo@acme.test" in client.get("/invoices/1").data
 
 
 def test_bulk_mark_billed_elsewhere(client):
@@ -584,3 +584,32 @@ def test_new_invoice_ignores_tasks_from_previous_project(client):
     assert "No unbilled time matches" not in page and "Website Updates" in page
     page = client.get("/invoices/new?project_id=2&date_from=2026-12-01&date_to=2026-12-31").data.decode()
     assert "No unbilled time matches" in page
+
+
+def test_send_test_copy_to_me(client, monkeypatch):
+    from timetracker import mailer
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    FakeSMTP.sent, FakeSMTP.fail_login = [], False
+    monkeypatch.setenv("SMTP_USER", "me@mycompany.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "x")
+    make_project(client)
+    client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "invoice_email": "ap@acme.com", "due_days": "14"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
+    page = client.get("/invoices/1").data.decode()
+    assert "Send test to me" in page and "Email draft" not in page and "ap@acme.com" in page
+    r = client.post("/invoices/1/send-test")
+    assert r.status_code == 302
+    msg, to_addrs = FakeSMTP.sent[-1][:2]
+    assert to_addrs == ["me@mycompany.com"] and msg["Subject"].startswith("[Test] Invoice 010")
+    assert "would go to: ap@acme.com" in msg.get_body(("plain",)).get_content()
+    assert next(msg.iter_attachments()).get_filename().endswith(".pdf")
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT status FROM invoices WHERE id = 1", one=True)[0] == "created"
+    # from the send screen, the edited text is used and the screen stays open
+    r = client.post("/invoices/1/send-test", data={"to": "x@acme.com", "cc": "", "subject": "Edited", "body": "Custom",
+                                                   "attach_pdf": "1"})
+    assert r.status_code == 200 and "Test copy sent" in r.data.decode()
+    msg = FakeSMTP.sent[-1][0]
+    assert msg["Subject"] == "[Test] Edited" and "Custom" in msg.get_body(("plain",)).get_content()

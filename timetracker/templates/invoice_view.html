@@ -15,8 +15,9 @@
     <span>Status:</span>{% for s in INVOICE_STATUSES %}<button name="status" value="{{ s }}" class="sm {{ 'primary' if inv.status==s }}">{{ s|capitalize }}</button>{% endfor %}
   </form>
   <span class="spacer" style="flex:1"></span>
-  {% if mailto %}<span class="muted" style="font-size:12px">To: {{ addresses|join(', ') }}</span> <a class="btn" href="{{ mailto }}" title="Opens an email draft. Download the PDF and attach it.">✉ Email draft</a>
-  {% else %}<span class="muted" style="font-size:12px">No group email or contacts are set to receive invoices.</span>{% endif %}
+  <span class="muted" style="font-size:12px">{% if addresses %}Client email goes to: {{ addresses|join(', ') }}{% else %}No group email or contacts are set to receive invoices.{% endif %}</span>
+  {% if mail_ok %}<form method="post" action="/invoices/{{ inv.id }}/send-test" style="margin:0"><button title="Emails you exactly what the client would get, with the PDF. Nothing is sent to the client.">✉ Send test to me</button></form>
+  {% else %}<a class="btn" href="/settings" title="Set up email in Settings first">✉ Send test to me</a>{% endif %}
 </div>
 {% if inv.status == 'paid' %}<div class="card noprint">Paid {{ inv.paid_date|longdate }}{% if inv.paid_amount is not none %}: {{ inv.paid_amount|money }}{% endif %}{% if inv.payment_method %} by {{ inv.payment_method }}{% endif %}{% if inv.paid_amount is not none and inv.paid_amount < t.total %} <span class="badge cancelled">short {{ (t.total - inv.paid_amount)|money }}</span>{% endif %}</div>{% endif %}
 <form method="post" action="/invoices/{{ inv.id }}/status" class="card noprint row">

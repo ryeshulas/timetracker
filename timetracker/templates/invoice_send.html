@@ -17,7 +17,7 @@
     <label class="inline"><input type="checkbox" name="bcc_me" value="1" {{ 'checked' if v.bcc_me }}> Send me a copy</label>
   </div>
   <p class="muted" style="font-size:12px">The email goes out from your own mailbox and appears in your Gmail Sent folder.{% if inv.status == 'created' %} The invoice will be marked Sent.{% endif %}</p>
-  <p><button class="primary" data-once>Send now</button> <a class="btn" href="/invoices/{{ inv.id }}/pdf?inline=1" target="_blank">View PDF</a> <a class="btn" href="/invoices/{{ inv.id }}">Cancel</a></p>
+  <p><button class="primary" data-once>Send now</button> <button formaction="/invoices/{{ inv.id }}/send-test" title="Sends this exact email only to you, so you can see it first">Send test to me</button> <a class="btn" href="/invoices/{{ inv.id }}/pdf?inline=1" target="_blank">View PDF</a> <a class="btn" href="/invoices/{{ inv.id }}">Cancel</a></p>
 </form>
 {% endif %}
 {% endblock %}
