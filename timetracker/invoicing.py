@@ -10,9 +10,12 @@ CYCLES = {"hourly": "Hourly", "monthly": "Monthly", "yearly": "Yearly", "adhoc":
 INVOICE_STATUSES = ["created", "sent", "paid", "cancelled"]
 
 
-def billing_state(invoice_id, invoice_status):
+UNBILLED = "e.invoice_id IS NULL AND e.imported_state IS NULL"
+
+
+def billing_state(invoice_id, invoice_status, imported_state=None):
     if not invoice_id:
-        return ""
+        return imported_state or ""
     return "paid" if invoice_status == "paid" else "billed"
 
 
@@ -60,7 +63,7 @@ def rounded_hours(seconds):
 
 def unbilled_entries(project_id, date_from=None, date_to=None, task_ids=None, before=None):
     sql = """SELECT e.*, k.name AS task_name FROM time_entries e JOIN tasks k ON k.id = e.task_id
-             WHERE k.project_id = ? AND e.invoice_id IS NULL AND k.billable = 1"""
+             WHERE k.project_id = ? AND e.invoice_id IS NULL AND e.imported_state IS NULL AND k.billable = 1"""
     args = [project_id]
     if date_from:
         sql += " AND e.entry_date >= ?"
@@ -120,7 +123,8 @@ def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_da
         rows = db.execute(
             f"""SELECT e.id, e.task_id, e.seconds, e.entry_date, k.name FROM time_entries e
                 JOIN tasks k ON k.id = e.task_id
-                WHERE e.id IN ({marks}) AND e.invoice_id IS NULL ORDER BY e.entry_date, k.name""",
+                WHERE e.id IN ({marks}) AND e.invoice_id IS NULL AND e.imported_state IS NULL
+                ORDER BY e.entry_date, k.name""",
             entry_ids,
         ).fetchall()
         groups = {}
@@ -210,7 +214,7 @@ def run_auto_invoices():
     """
     created = []
     t = today()
-    projects = q("""SELECT * FROM projects WHERE status = 'open' AND billing_cycle != 'adhoc'
+    projects = q("""SELECT * FROM projects WHERE status IN ('open', 'paused') AND billing_cycle != 'adhoc'
                     AND next_billing_date IS NOT NULL AND next_billing_date != '' AND next_billing_date <= ?""",
                  (t.isoformat(),))
     for p in projects:

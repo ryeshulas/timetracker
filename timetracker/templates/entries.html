@@ -14,6 +14,13 @@
     <a class="btn" href="?{{ request.query_string.decode() }}&format=csv">Export CSV</a>
   </div>
 </form>
+{% set bulk = True %}
+<form id="bulkform" method="post" action="/entries/bulk" class="row" style="margin-bottom:8px;align-items:center">
+  <input type="hidden" name="back" value="{{ request.full_path }}">
+  <span class="muted">With the ticked entries:</span>
+  <select name="imported_state" style="width:auto"><option value="billed">Mark billed outside this app</option><option value="paid">Mark paid outside this app</option><option value="">Mark not billed (bill them here)</option></select>
+  <button>Apply</button>
+</form>
 {% include "_entries_table.html" %}
 <div class="card" style="margin-top:12px;display:flex;gap:30px">
   <div><div class="muted">Entries</div><div class="stat">{{ rows|length }}</div></div>

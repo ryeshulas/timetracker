@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block body %}
 <div class="muted"><a href="/projects/{{ e.project_id }}">{{ e.project_name }}</a> › <a href="/tasks/{{ e.task_id }}">{{ e.task_name }}</a> ›</div>
 <h1>Edit time entry</h1>
-{% if state %}<div class="flash err">This entry is on invoice <a href="/invoices/{{ e.invoice_id }}">#{{ e.invoice_number }}</a> ({{ e.invoice_status }}). Changing it here won't change the invoice's hours; edit the invoice line too.</div>{% endif %}
+{% if state and not e.invoice_id %}<div class="flash ok">This entry was billed outside this app (state: {{ state }}), so it won't be put on an invoice here. You can change that below.</div>
+{% elif state %}<div class="flash err">This entry is on invoice <a href="/invoices/{{ e.invoice_id }}">#{{ e.invoice_number }}</a> ({{ e.invoice_status }}). Changing it here won't change the invoice's hours; edit the invoice line too.</div>{% endif %}
 {% set backurl = request.args.get('back') or ('/tasks/%d'|format(e.task_id)) %}
 <form method="post" class="card" style="max-width:720px">
   <input type="hidden" name="back" value="{{ backurl }}">
@@ -13,6 +14,10 @@
     <div><label>Total time (h:mm)</label><input name="total" value="{{ e.seconds|hm }}"><div class="muted" style="font-size:12px">Clear this to recalculate from start/end.</div></div>
   </div>
   <label style="margin-top:8px">Notes</label><input name="notes" value="{{ e.notes or '' }}">
+  {% if not e.invoice_id %}<div style="margin-top:8px;max-width:360px"><label>Billed outside this app?</label>
+    <select name="imported_state"><option value="" {{ 'selected' if not e.imported_state }}>No, bill it here</option>
+    <option value="billed" {{ 'selected' if e.imported_state=='billed' }}>Billed elsewhere, not paid yet</option>
+    <option value="paid" {{ 'selected' if e.imported_state=='paid' }}>Billed and paid elsewhere</option></select></div>{% endif %}
   {% if e.invoice_status in ('sent','paid') %}<p><label class="inline"><input type="checkbox" name="confirm_locked" value="1"> I know this entry is on a {{ e.invoice_status }} invoice; change it anyway</label></p>{% endif %}
   <p><button class="primary">Save</button> <a href="{{ backurl }}">Cancel</a></p>
 </form>

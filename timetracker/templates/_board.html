@@ -9,6 +9,7 @@
         <div class="t"><a href="/tasks/{{ k.id }}">{{ k.name }}</a>{% if not k.billable %} <span class="badge">non-billable</span>{% endif %}</div>
         <div class="meta">{% if k.description %}{{ k.description|truncate(80) }}<br>{% endif %}
           Total {{ k.secs|hm }} · unbilled {{ k.unbilled|hm }}{% if k.end_date %} · due {{ k.end_date|shortdate }}{% endif %}</div>
+        <div class="note {{ 'empty' if not k.notes }}" data-note-for="{{ k.id }}" title="Click to add or edit the note">{{ k.notes or '+ Add a note' }}</div>
         <div class="acts">{% with task_id=k.id, tm=k.timer %}{% include "_timer_controls.html" %}{% endwith %}</div>
       </div>
     {% endfor %}

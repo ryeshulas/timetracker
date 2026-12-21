@@ -1,5 +1,6 @@
 """Small date/time/money helpers."""
 import calendar
+import re
 from datetime import date, datetime, timedelta
 
 
@@ -98,3 +99,20 @@ def long_date(d):
 def short_date(d):
     d = parse_date(d)
     return d.strftime("%m/%d/%Y") if d else ""
+
+
+def format_phone(text):
+    """US numbers -> (555) 555-1234 x 123. Anything starting with + is left as typed."""
+    text = (text or "").strip()
+    if not text or text.startswith("+"):
+        return text
+    parts = re.split(r"\s*(?:x|ext\.?|extension|#)\s*", text, maxsplit=1, flags=re.I)
+    digits = re.sub(r"\D", "", parts[0])
+    ext = re.sub(r"\D", "", parts[1]) if len(parts) > 1 else ""
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    if len(digits) > 10 and not ext:
+        digits, ext = digits[:10], digits[10:]
+    if len(digits) != 10:
+        return text
+    return f"({digits[:3]}) {digits[3:6]}-{digits[6:]}" + (f" x {ext}" if ext else "")

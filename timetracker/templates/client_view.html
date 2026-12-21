@@ -3,7 +3,7 @@
 <form method="post" class="card">{% include "_client_fields.html" %}<p><button class="primary">Save client</button></p></form>
 
 <div class="card">
-  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Contacts</h2><a class="btn" href="/clients/{{ c.id }}/contacts/new">+ Add contact</a></div>
+  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Contacts</h2><a class="btn primary" href="/clients/{{ c.id }}/contacts/new">+ Add contact</a></div>
   <table style="margin-top:10px"><thead><tr><th>Name</th><th>Title</th><th>Phones</th><th>Emails</th><th>Gets invoices</th><th></th></tr></thead><tbody>
   {% for x in contacts %}<tr>
     <td><b>{{ x.c.name }}</b>{% if x.c.address %}<div class="muted" style="white-space:pre-line">{{ x.c.address }}</div>{% endif %}</td>

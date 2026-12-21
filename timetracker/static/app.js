@@ -87,3 +87,46 @@ document.addEventListener('submit', e => {
   const box = e.target.querySelector('#emails');
   if(box) box.querySelectorAll('[data-row]').forEach((row,i) => { const r=row.querySelector('input[type=radio]'); if(r) r.value=i; });
 }, true);
+// Format US phone numbers as you type: (555) 555-1234 x 123
+function formatPhone(v){
+  if(!v || v.trim().startsWith('+')) return v;
+  const parts = v.split(/\s*(?:x|ext\.?|extension|#)\s*/i);
+  let d = parts[0].replace(/\D/g,''), ext = parts.length > 1 ? parts.slice(1).join('').replace(/\D/g,'') : '';
+  if(d.length === 11 && d[0] === '1') d = d.slice(1);
+  if(d.length > 10 && !ext){ ext = d.slice(10); d = d.slice(0,10); }
+  if(d.length < 4) return d + (ext ? ' x ' + ext : '');
+  let out = d.length <= 6 ? `(${d.slice(0,3)}) ${d.slice(3)}` : `(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`;
+  return out + ((ext || /x\s*$/i.test(v)) ? ' x ' + ext : '');
+}
+document.addEventListener('input', e => {
+  if(e.target.matches('input[name=phone]')){
+    const el = e.target, before = el.value, f = formatPhone(before);
+    if(f !== before && !(e.inputType || '').startsWith('delete')) el.value = f;
+  }
+});
+document.addEventListener('blur', e => { if(e.target.matches && e.target.matches('input[name=phone]')) e.target.value = formatPhone(e.target.value); }, true);
+// Edit a task's note right on its Kanban card
+document.addEventListener('click', e => {
+  const n = e.target.closest('.note[data-note-for]');
+  if(!n || n.dataset.editing) return;
+  n.dataset.editing = '1';
+  const card = n.closest('.kcard'); if(card) card.draggable = false;
+  const id = n.dataset.noteFor, empty = n.classList.contains('empty'), old = empty ? '' : n.textContent;
+  const box = document.createElement('div');
+  box.innerHTML = '<textarea></textarea><div style="display:flex;gap:4px;margin-top:4px"><button class="sm primary" data-act="save">Save</button><button class="sm" data-act="cancel">Cancel</button></div>';
+  const ta = box.querySelector('textarea'); ta.value = old;
+  n.replaceWith(box); ta.focus();
+  const done = text => {
+    const nn = document.createElement('div');
+    nn.className = 'note' + (text ? '' : ' empty'); nn.dataset.noteFor = id; nn.title = 'Click to add or edit the note';
+    nn.textContent = text || '+ Add a note';
+    box.replaceWith(nn); if(card) card.draggable = true;
+  };
+  box.addEventListener('click', async ev => {
+    const act = ev.target.dataset.act; if(!act) return; ev.preventDefault();
+    if(act === 'cancel') return done(old);
+    const r = await fetch(`/tasks/${id}/note`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({notes: ta.value})});
+    if(r.ok){ done((await r.json()).notes); } else { ev.target.textContent = 'Error - retry'; }
+  });
+  ta.addEventListener('keydown', ev => { if(ev.key === 'Escape') done(old); if(ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) box.querySelector('[data-act=save]').click(); });
+});

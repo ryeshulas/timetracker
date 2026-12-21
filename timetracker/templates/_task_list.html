@@ -1,0 +1,16 @@
+{# expects: tasks, pid #}
+<table>
+<thead><tr><th>Task</th><th>Status</th><th>Start</th><th>End</th><th>Last worked</th><th class="num">Entries</th><th class="num">Total</th><th class="num">Unbilled</th><th>Notes</th><th></th></tr></thead>
+<tbody>
+{% for k in tasks %}<tr>
+  <td><a href="/tasks/{{ k.id }}"><b>{{ k.name }}</b></a>{% if not k.billable %} <span class="badge">non-billable</span>{% endif %}{% if k.description %}<div class="muted" style="font-size:12px">{{ k.description|truncate(90) }}</div>{% endif %}</td>
+  <td><span class="badge">{{ dict(TASK_STATUSES)[k.status] }}</span></td>
+  <td>{{ k.start_date|shortdate }}</td><td>{{ k.end_date|shortdate }}</td><td>{{ k.last_date|shortdate }}</td>
+  <td class="num"><a href="/entries?period=all&project_id={{ pid }}&task={{ k.name|urlencode }}">{{ k.nentries }}</a></td>
+  <td class="num">{{ k.secs|hm }}</td><td class="num">{{ k.unbilled|hm }}</td>
+  <td class="muted" style="font-size:12px;max-width:260px;white-space:pre-line">{{ (k.notes or '')|truncate(140) }}</td>
+  <td><a class="btn sm" href="/tasks/{{ k.id }}">Open</a></td></tr>
+{% else %}<tr><td colspan="10" class="muted">No tasks yet.</td></tr>{% endfor %}
+</tbody>
+{% if tasks %}<tfoot><tr><td colspan="6">{{ tasks|length }} tasks</td><td class="num">{{ tasks|sum(attribute='secs')|hm }}</td><td class="num">{{ tasks|sum(attribute='unbilled')|hm }}</td><td colspan="2"></td></tr></tfoot>{% endif %}
+</table>

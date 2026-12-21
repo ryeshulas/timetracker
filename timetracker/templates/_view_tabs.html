@@ -1,0 +1,8 @@
+{# expects: base_url (string ending with ? or &), view_param, current, state (for entries) #}
+<div class="ftabs sub">
+  {% for k, l in [('board','Kanban board'),('tasks','Task list'),('entries','Time entries')] + extra_tabs %}
+  <a class="{{ 'on' if current==k }}" href="{{ base_url }}{{ view_param }}={{ k }}">{{ l }}</a>{% endfor %}
+  {% if current == 'entries' %}<span class="tools"><form method="get" style="margin:0">
+    {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<input type="hidden" name="{{ view_param }}" value="entries">
+    <select name="state" onchange="this.form.submit()">{% for v,l in [('all','All billing states'),('unbilled','Not billed'),('billed','Billed'),('paid','Paid')] %}<option value="{{ v }}" {{ 'selected' if state==v }}>{{ l }}</option>{% endfor %}</select></form></span>{% endif %}
+</div>

@@ -32,21 +32,14 @@
 </div>
 
 {% if projects %}
-<div class="card noprint">
-  <form class="row" method="get">
-    <div class="field" style="flex:0 0 220px"><label>Show</label>
-      <select name="view" onchange="this.form.submit()">
-        <option value="board" {{ 'selected' if view=='board' }}>Kanban board</option>
-        <option value="entries" {{ 'selected' if view=='entries' }}>Time entries</option>
-        <option value="none" {{ 'selected' if view=='none' }}>Nothing</option>
-      </select></div>
-    <div class="field" style="flex:0 0 260px"><label>Project</label>
-      <select name="project" onchange="this.form.submit()">{% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if p.id==pid }}>{{ p.name }}</option>{% endfor %}</select></div>
-    {% if view=='entries' %}<div class="field" style="flex:0 0 180px"><label>Billing status</label>
-      <select name="state" onchange="this.form.submit()">{% for v,l in [('all','All'),('unbilled','Not billed'),('billed','Billed'),('paid','Paid')] %}<option value="{{ v }}" {{ 'selected' if state==v }}>{{ l }}</option>{% endfor %}</select></div>{% endif %}
-  </form>
-</div>
+<div class="ftabs noprint">{% for p in projects %}<a class="{{ 'on' if p.id==pid }}" href="?project={{ p.id }}&view={{ view }}">{{ p.name }}{% if p.status=='paused' %} (paused){% endif %}{% if p.is_test %} (test){% endif %}</a>{% endfor %}</div>
+<div class="tabpanel">
+{% with base_url='?project=%d&'|format(pid), view_param='view', current=view, extra_tabs=[('none','Hide')], keep={'project': pid} %}{% include "_view_tabs.html" %}{% endwith %}
+<div style="margin-top:14px">
 {% if view=='board' and board %}{% include "_board.html" %}{% endif %}
+{% if view=='tasks' %}{% include "_task_list.html" %}{% endif %}
 {% if view=='entries' %}{% set rows = entries %}{% include "_entries_table.html" %}{% endif %}
+</div>
+</div>
 {% endif %}
 {% endblock %}

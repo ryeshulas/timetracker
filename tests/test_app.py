@@ -261,3 +261,93 @@ def test_forgotten_timer_flag(client, monkeypatch):
     client.post("/timer/1/start", headers={"X-Requested-With": "fetch"})
     clock["t"] += timedelta(hours=9)
     assert client.get("/api/timers").get_json()["timers"][0]["long"] is True
+
+
+ENTRIES_CSV = """ID,User,Project,Client,Task,Start Time,End Time,Duration (hours),Duration (formatted),Notes,Tags,Source,Billable,Paid,Created At,Updated At
+3,ron,Website,"Acme LLC",New Price Matrix,2026-12-10T12:13:08.369157,2026-12-10T12:58:14.520891,1.0,01:00:00,,,auto,Yes,No,x,x
+2,ron,Website,"Acme LLC",Brand New Task,2026-11-24T12:00:00,2026-11-24T12:40:00,0.75,00:45:00,a note,,auto,Yes,Yes,x,x
+1,ron,Other Project,"Acme LLC",Weekly Meetings,2026-11-03T09:00:00,2026-11-03T10:00:00,1.0,01:00:00,,,manual,Yes,Yes,x,x
+"""
+
+TASKS_CSV = """ID,Name,Description,Project,Status,Priority,Tags,Assigned To,Created By,Due Date,Estimated Hours,Created At,Updated At
+6,Weekly Meetings,"Multi
+line",Website,done,medium,,ron,ron,,,2026-03-12 11:20:44,2026-09-01 19:43:43
+7,Rebranding,,Website,todo,medium,,,ron,,,2026-03-12 13:48:28,2026-08-14 11:41:24
+"""
+
+
+def test_import_tasks_and_entries(client):
+    make_project(client)
+    up = lambda text: (io.BytesIO(text.encode()), "x.csv")
+    r = client.post("/import/tasks", data={"project_id": "1", "file": up(TASKS_CSV)}, content_type="multipart/form-data")
+    assert b"Rebranding" in r.data and b"already there" in r.data
+    client.post("/import/tasks", data={"project_id": "1", "csv_text": TASKS_CSV, "action": "import"})
+    r = client.post("/import/entries", data={"project_id": "1", "file": up(ENTRIES_CSV)}, content_type="multipart/form-data")
+    assert b"Import 3 entries" in r.data and b"Other Project" in r.data
+    client.post("/import/entries", data={"project_id": "1", "csv_text": ENTRIES_CSV, "action": "import",
+                                         "duration": "rounded", "unpaid_as": "unbilled"})
+    with client.app.app_context():
+        from timetracker.db import q
+        tasks = {t["name"]: t["status"] for t in q("SELECT * FROM tasks")}
+        assert tasks["Weekly Meetings"] == "completed" and tasks["Rebranding"] == "planned" and "Brand New Task" in tasks
+        rows = q("SELECT e.*, k.name FROM time_entries e JOIN tasks k ON k.id = e.task_id ORDER BY e.entry_date")
+        assert [(r["name"], r["seconds"], r["imported_state"]) for r in rows] == [
+            ("Weekly Meetings", 3600, "paid"), ("Brand New Task", 2700, "paid"), ("New Price Matrix", 3600, None)]
+        assert rows[2]["start_time"] == "12:13" and rows[2]["end_time"] == "12:58"
+        # only the unpaid one can be invoiced
+        assert [e["id"] for e in invoicing.unbilled_entries(1)] == [rows[2]["id"]]
+    # re-import skips duplicates
+    r = client.post("/import/entries", data={"project_id": "1", "csv_text": ENTRIES_CSV})
+    assert b"Import 0 entries" in r.data
+    assert "paid" in client.get("/entries?period=all&state=paid").data.decode()
+    # mark the remaining one billed elsewhere from the edit page
+    client.post(f"/entries/{rows[2]['id']}", data={"task_id": str(rows[2]["task_id"]), "entry_date": "2026-12-10",
+                                                   "total": "1:00", "imported_state": "billed"})
+    with client.app.app_context():
+        assert invoicing.unbilled_entries(1) == []
+
+
+def test_migrates_old_database(tmp_path, monkeypatch):
+    import sqlite3
+    db = tmp_path / "old.db"
+    conn = sqlite3.connect(db)
+    conn.executescript("CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL);"
+                       "CREATE TABLE time_entries (id INTEGER PRIMARY KEY, task_id INTEGER, entry_date TEXT, seconds INTEGER, invoice_id INTEGER);")
+    conn.commit()
+    conn.close()
+    from timetracker.db import init_db
+    init_db(db)
+    conn = sqlite3.connect(db)
+    assert "invoice_email" in {r[1] for r in conn.execute("PRAGMA table_info(clients)")}
+    assert "imported_state" in {r[1] for r in conn.execute("PRAGMA table_info(time_entries)")}
+
+
+def test_ui_changes(client):
+    make_project(client)
+    client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "invoice_email": "ap@acme.test"})
+    client.post("/clients/1/contacts/new", data={"name": "Jo", "phone": ["555 218 4377 x 12"], "phone_type": ["business"],
+                                                 "email": ["jo@acme.test"], "receive_invoices": "on"})
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT number FROM contact_phones", one=True)[0] == "(555) 218-4377 x 12"
+    client.post("/projects/1/edit", data={"name": "Website", "client_id": "1", "status": "paused", "billing_cycle": "monthly"})
+    assert b"badge paused" in client.get("/projects/1").data
+    r = client.post("/tasks/1/note", json={"notes": "call back Tuesday"})
+    assert r.get_json()["notes"] == "call back Tuesday"
+    for url in ["/?view=tasks", "/?view=entries", "/?view=board", "/projects/1?tab=tasks", "/projects/1?tab=entries",
+                "/import"]:
+        assert client.get(url).status_code == 200, url
+    assert b"call back Tuesday" in client.get("/?view=board").data
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"]})
+    assert b"ap@acme.test,jo%40acme.test" in client.get("/invoices/1").data or b"ap%40acme.test,jo%40acme.test" in client.get("/invoices/1").data
+
+
+def test_bulk_mark_billed_elsewhere(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-04", "total": "1:00"})
+    assert b'form="bulkform"' in client.get("/entries?period=all").data
+    client.post("/entries/bulk", data={"entry_id": ["1"], "imported_state": "paid"})
+    with client.app.app_context():
+        assert [e["id"] for e in invoicing.unbilled_entries(1)] == [2]

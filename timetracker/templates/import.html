@@ -1,0 +1,62 @@
+{% extends "base.html" %}{% block body %}
+<h1>Import from another app</h1>
+{% if step == 'entries' %}
+<div class="card">
+  <h2 style="margin-top:0">Check before importing: time entries from {{ filename }}</h2>
+  <p>{{ summary.total }} rows in the file. <b>{{ summary.new }}</b> will be imported ({{ summary.seconds|hm }} hours):
+     <b>{{ summary.paid }}</b> marked paid, <b>{{ summary.unpaid }}</b> {{ 'left unbilled so you can invoice them here' if opts.unpaid_as=='unbilled' else 'marked billed (invoiced in the other app)' }}.
+     {% if summary.duplicate %}{{ summary.duplicate }} were imported before and will be skipped.{% endif %}</p>
+  <p>Into: {% for pid, n in summary.projects.items() %}<b>{{ names[pid] }}</b> ({{ n }}){{ ', ' if not loop.last }}{% endfor %}
+  {% if summary.unmatched_projects %}<br><span class="muted">No project here named {{ summary.unmatched_projects|join(', ') }}, so those rows go to the project you chose.</span>{% endif %}</p>
+  {% for p in summary.problems %}<div class="flash err">{{ p }}</div>{% endfor %}
+  <table><thead><tr><th>Date</th><th>Task</th><th>Start</th><th>End</th><th class="num">Time</th><th>State</th></tr></thead><tbody>
+  {% for it in items %}<tr><td>{{ it.date|shortdate }}</td><td>{{ it.task }}</td><td>{{ it.start }}</td><td>{{ it.end or '' }}</td><td class="num">{{ it.seconds|hm }}</td><td>{% if it.state %}<span class="badge {{ it.state }}">{{ it.state }}</span>{% else %}<span class="muted">unbilled</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+  {% if summary.new > items|length %}<p class="muted">First {{ items|length }} of {{ summary.new }} shown.</p>{% endif %}
+  <form method="post" action="/import/entries" style="margin-top:12px">
+    <textarea name="csv_text" hidden>{{ text }}</textarea><input type="hidden" name="filename" value="{{ filename }}">
+    <input type="hidden" name="project_id" value="{{ opts.fallback or '' }}"><input type="hidden" name="duration" value="{{ 'rounded' if opts.use_rounded else 'exact' }}">
+    <input type="hidden" name="unpaid_as" value="{{ opts.unpaid_as }}">
+    <button class="primary" name="action" value="import" {{ 'disabled' if not summary.new }}>Import {{ summary.new }} entries</button> <a href="/import">Cancel</a>
+  </form>
+</div>
+{% elif step == 'tasks' %}
+<div class="card">
+  <h2 style="margin-top:0">Check before importing: tasks from {{ filename }}</h2>
+  {% for p in problems %}<div class="flash err">{{ p }}</div>{% endfor %}
+  <table><thead><tr><th>Task</th><th>Status</th><th>Start</th><th>Description</th><th></th></tr></thead><tbody>
+  {% for it in items %}<tr><td>{{ it.name }}</td><td>{{ dict(TASK_STATUSES)[it.status] }}</td><td>{{ it.start_date|shortdate }}</td><td class="muted">{{ (it.description or '')|truncate(90) }}</td><td>{% if it.existing %}<span class="muted">already there, will update status</span>{% else %}<span class="badge">new</span>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+  <form method="post" action="/import/tasks" style="margin-top:12px">
+    <textarea name="csv_text" hidden>{{ text }}</textarea><input type="hidden" name="filename" value="{{ filename }}"><input type="hidden" name="project_id" value="{{ pid }}">
+    <button class="primary" name="action" value="import">Import {{ items|length }} tasks</button> <a href="/import">Cancel</a>
+  </form>
+</div>
+{% else %}
+<p class="muted">Import tasks first, then time entries, so each entry lands on the right task. Each import shows you what it will do before anything is saved. Importing the same file twice skips entries already imported.</p>
+<form method="post" action="/import/tasks" enctype="multipart/form-data" class="card">
+  <h2 style="margin-top:0">1. Tasks</h2>
+  <p class="muted">CSV with columns Name, Description, Status (todo / in_progress / done), Created At.</p>
+  <div class="row">
+    <div class="field"><label>CSV file</label><input type="file" name="file" accept=".csv,text/csv" required></div>
+    <div class="field"><label>Import into project</label><select name="project_id" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <button class="primary">Preview</button>
+  </div>
+</form>
+<form method="post" action="/import/entries" enctype="multipart/form-data" class="card">
+  <h2 style="margin-top:0">2. Time entries</h2>
+  <p class="muted">CSV with columns Project, Task, Start Time, End Time, Duration (hours), Notes, Paid, ID. Rows go to the project with the same name; tasks are matched by name and created if missing.</p>
+  <div class="row">
+    <div class="field"><label>CSV file</label><input type="file" name="file" accept=".csv,text/csv" required></div>
+    <div class="field"><label>If the project name isn't found, use</label><select name="project_id"><option value="">— skip those rows —</option>{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <div class="field"><label>Time to record</label><select name="duration">
+      <option value="rounded">Duration column (what the other app billed)</option><option value="exact">Exact end minus start</option></select></div>
+    <div class="field"><label>Entries not marked paid</label><select name="unpaid_as">
+      <option value="unbilled">Leave unbilled (to compare invoices here)</option><option value="billed">Mark billed (invoiced in the other app)</option></select></div>
+    <button class="primary">Preview</button>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

@@ -4,9 +4,15 @@
     <div class="muted" style="font-size:13px;font-weight:400">{% if p.client_id %}<a href="/clients/{{ p.client_id }}">{{ p.client_name }}</a> · {% endif %}{{ CYCLES[p.billing_cycle] }} · {{ p.hourly_rate|money }}/hr{% if p.start_date %} · {{ p.start_date|shortdate }}{% if p.end_date %} – {{ p.end_date|shortdate }}{% endif %}{% endif %}</div></h1>
   <div><a class="btn" href="/entries?period=all&project_id={{ p.id }}">Time entries</a> <a class="btn primary" href="/invoices/new?project_id={{ p.id }}">New invoice</a></div>
 </div>
-<div class="tabs">{% for k,l in [('board','Board'),('expenses','Expenses'),('invoices','Invoices'),('notes','Notes'),('settings','Settings')] %}<a class="{{ 'on' if tab==k }}" href="?tab={{ k }}">{{ l }}</a>{% endfor %}</div>
+{% set pid = p.id %}
+{% with base_url='?', view_param='tab', current=tab, extra_tabs=[('expenses','Expenses'),('invoices','Invoices'),('notes','Notes'),('settings','Settings')], keep={} %}{% include "_view_tabs.html" %}{% endwith %}
+<div class="tabpanel">
+{% if tab=='board' %}{% include "_board.html" %}
 
-{% if tab=='board' %}{% set pid = p.id %}{% include "_board.html" %}
+{% elif tab=='tasks' %}{% include "_task_list.html" %}
+
+{% elif tab=='entries' %}{% set rows = entries %}{% include "_entries_table.html" %}
+<p class="muted" style="margin-top:8px">{{ rows|length }} entries · {{ rows|sum(attribute='seconds')|hm }} hours</p>
 
 {% elif tab=='expenses' %}
 <form method="post" action="/projects/{{ p.id }}/expenses" class="card row" enctype="multipart/form-data">
@@ -42,4 +48,5 @@
 <p class="muted">Next invoice number: {{ next_number }}</p><p><button class="primary">Save project</button></p></form>
 <form method="post" action="/projects/{{ p.id }}/delete" data-confirm="Click again to delete everything"><button class="danger">Delete project</button></form>
 {% endif %}
+</div>
 {% endblock %}

@@ -71,6 +71,17 @@ The database is kept in `./data`, so updates don't touch your records.
   task line while editing does the same for that task's time.
 - Entries on a sent or paid invoice need an extra confirmation to edit.
 
+## Importing from another time tracker
+
+**Settings → Import from another app** takes CSV exports. Import tasks first (into a
+project you pick), then time entries. Each import shows a preview before saving, and
+re-importing the same file skips entries already imported.
+
+Entries marked paid in the other app are stored as *paid elsewhere* and are never put on
+an invoice here. Unpaid ones can stay unbilled (so you can invoice them here and compare)
+or be marked *billed elsewhere*. On the Time page you can tick entries and change this
+in bulk later.
+
 ## Running without Docker (for development)
 
 ```bash

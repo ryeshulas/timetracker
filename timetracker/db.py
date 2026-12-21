@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS clients (
     invoice_day INTEGER,          -- day of month invoices are created (1-31)
     due_days INTEGER DEFAULT 14,  -- days between invoice date and due date
     payment_terms TEXT,           -- terms / payment instructions printed on this client's invoices
+    invoice_email TEXT,           -- group address that receives invoices (e.g. ap@client.com)
     notes TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -59,7 +60,7 @@ CREATE TABLE IF NOT EXISTS projects (
     hourly_rate REAL DEFAULT 0,
     fixed_fee REAL,                        -- optional flat fee per monthly/yearly cycle
     start_invoice_number INTEGER DEFAULT 1,
-    status TEXT DEFAULT 'open',            -- open, closed
+    status TEXT DEFAULT 'open',            -- open, paused, closed
     is_test INTEGER DEFAULT 0,
     notes TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -119,6 +120,8 @@ CREATE TABLE IF NOT EXISTS time_entries (
     notes TEXT,
     invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL,
     invoice_line_id INTEGER REFERENCES invoice_lines(id) ON DELETE SET NULL,
+    imported_state TEXT,         -- 'billed' or 'paid' for history imported from another app (never re-invoiced)
+    imported_ref TEXT,           -- id in the app it was imported from, to skip duplicates
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -183,9 +186,21 @@ def connect(path=None):
     return conn
 
 
+# Columns added after the first release. init_db adds any that an existing database lacks.
+MIGRATIONS = [
+    ("clients", "invoice_email", "TEXT"),
+    ("time_entries", "imported_state", "TEXT"),
+    ("time_entries", "imported_ref", "TEXT"),
+]
+
+
 def init_db(path=None):
     conn = connect(path)
     conn.executescript(SCHEMA)
+    for table, col, ddl in MIGRATIONS:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if col not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
     conn.commit()

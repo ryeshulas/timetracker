@@ -42,6 +42,8 @@ tfoot td{font-weight:700;background:#fafbfc}
 .badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;background:#eef1f4;color:#44505a;font-weight:600;text-transform:capitalize}
 .badge.test{background:#fff1d6;color:#8a5300}
 .badge.closed{background:#eee;color:#777}
+.badge.paused{background:#fff1d6;color:#8a5300}
+.badge.open{background:#e3f4ea;color:#1f7a4d}
 .badge.billed,.badge.sent{background:#e1eefc;color:#1b4f8a}
 .badge.paid{background:#dff3e7;color:var(--ok)}
 .badge.cancelled{background:#fbe4e1;color:var(--err)}
@@ -77,3 +79,17 @@ tfoot td{font-weight:700;background:#fafbfc}
 .inv-sheet table th{background:var(--accent-d);color:#fff}
 .inv-sheet .total{background:var(--accent-d);color:#fff;font-size:22px;font-weight:700}
 @media print{header.top,.timerbar,.noprint{display:none!important}body{background:#fff}main{padding:0}.inv-sheet{border:none;padding:0}}
+
+/* folder tabs */
+.ftabs{display:flex;gap:2px;align-items:flex-end;border-bottom:2px solid var(--accent-d);margin:6px 0 0;flex-wrap:wrap;padding-left:6px}
+.ftabs a{background:#e4eaef;color:#44505a;text-decoration:none;padding:8px 16px 7px;border:1px solid #cfd8df;border-bottom:none;border-radius:9px 9px 0 0;position:relative;top:0}
+.ftabs a:hover{background:#eef2f5}
+.ftabs a.on{background:var(--accent-d);border-color:var(--accent-d);color:#fff;font-weight:600}
+.ftabs.sub{border-bottom-color:var(--line);margin-top:10px}
+.ftabs.sub a.on{background:#fff;color:var(--accent-d);border-color:var(--line);border-bottom:2px solid #fff;margin-bottom:-2px}
+.ftabs .tools{margin-left:auto;display:flex;gap:8px;align-items:center;padding-bottom:5px}
+.ftabs .tools select{width:auto}
+.tabpanel{background:#fff;border:1px solid var(--line);border-top:none;border-radius:0 0 10px 10px;padding:14px;margin-bottom:16px}
+.kcard .note{font-size:12px;background:#fffbe8;border:1px solid #f0e2a8;border-radius:6px;padding:4px 6px;margin:4px 0 6px;white-space:pre-line;cursor:text}
+.kcard .note.empty{background:none;border:1px dashed #d5dbe0;color:var(--muted)}
+.kcard textarea{min-height:60px;font-size:12px}

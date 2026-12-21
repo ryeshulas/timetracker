@@ -4,7 +4,7 @@
   <div><label>Client</label><select name="client_id"><option value="">— none —</option>{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if c.id==sel_client }}>{{ c.name }}</option>{% endfor %}</select></div>
   <div><label>Start date</label><input type="date" name="start_date" value="{{ p.start_date if p and p.start_date else today }}"></div>
   <div><label>End date (optional)</label><input type="date" name="end_date" value="{{ p.end_date if p and p.end_date else '' }}"></div>
-  <div><label>Status</label><select name="status"><option value="open" {{ 'selected' if not p or p.status=='open' }}>Open</option><option value="closed" {{ 'selected' if p and p.status=='closed' }}>Closed / completed</option></select></div>
+  <div><label>Status</label><select name="status"><option value="open" {{ 'selected' if not p or p.status=='open' }}>Open</option><option value="paused" {{ 'selected' if p and p.status=='paused' }}>Paused</option><option value="closed" {{ 'selected' if p and p.status=='closed' }}>Closed / completed</option></select></div>
   <div><label>&nbsp;</label><label class="inline"><input type="checkbox" name="is_test" {{ 'checked' if p and p.is_test }}> Test project (practice only)</label></div>
 </div>
 <h2>Billing</h2>
