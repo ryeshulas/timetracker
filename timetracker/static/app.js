@@ -234,12 +234,16 @@ function projCalc(d){
   d.querySelector('.proj-extra-amt').textContent = money(extraAmt);
   d.querySelector('.proj-hours').textContent = (hours + extra).toFixed(2) + ' h';
   d.querySelector('.proj-amount').textContent = money(Math.round((base + extraAmt) * 100) / 100);
-  const sum = d.querySelector('.proj-sum');
-  if(sum) sum.textContent = (hours + extra).toFixed(2) + ' h · ' + money(Math.round((base + extraAmt) * 100) / 100);
+  const sum = d.querySelector('.proj-sum'), label = d.querySelector('.proj-label');
+  const modeEl = d.querySelector('.proj-mode:checked'), mode = modeEl ? modeEl.value : 'total';
+  if(sum) sum.textContent = mode === 'extra' ? extra.toFixed(2) + ' h · ' + money(extraAmt)
+                                             : (hours + extra).toFixed(2) + ' h · ' + money(Math.round((base + extraAmt) * 100) / 100);
+  if(label) label.textContent = mode === 'extra' ? label.dataset.extra : label.dataset.total;
+  try { localStorage.setItem('proj-mode-' + d.dataset.pid, mode); } catch(_) {}
   try { const key = 'proj-extra-' + d.dataset.pid + '-' + d.dataset.reset; if(input.value) localStorage.setItem(key, input.value); else localStorage.removeItem(key); } catch(_) {}
 }
 ['input', 'change', 'keyup'].forEach(ev => document.addEventListener(ev, e => {
-  if(!e.target.classList || !e.target.classList.contains('proj-extra')) return;
+  if(!e.target.classList || !(e.target.classList.contains('proj-extra') || e.target.classList.contains('proj-mode'))) return;
   const d = e.target.closest('details.projection'); if(d) projCalc(d);
 }));
 document.querySelectorAll('details.projection').forEach(d => {
@@ -248,6 +252,7 @@ document.querySelectorAll('details.projection').forEach(d => {
     Object.keys(localStorage).filter(k => k.startsWith('proj-extra-' + d.dataset.pid + '-') && k !== 'proj-extra-' + d.dataset.pid + '-' + d.dataset.reset
       || k === 'proj-extra-' + d.dataset.pid).forEach(k => localStorage.removeItem(k));
   } catch(_) {}
+  try { const m = localStorage.getItem('proj-mode-' + d.dataset.pid); const r = m && d.querySelector(`.proj-mode[value="${m}"]`); if(r) r.checked = true; } catch(_) {}
   try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid + '-' + d.dataset.reset); if(saved){ d.querySelector('.proj-extra').value = saved; } } catch(_) {}
   projCalc(d);
 });
