@@ -19,19 +19,21 @@
   <div style="width:150px"><label>Date</label><input type="date" name="expense_date" value="{{ today }}"></div>
   <div class="field"><label>Name *</label><input name="name" required></div>
   <div class="field" style="flex:2"><label>Description</label><input name="description"></div>
+  <div style="width:200px"><label>Category (for taxes)</label><select name="category"><option value="">—</option>{% for c in EXPENSE_CATEGORIES %}<option>{{ c }}</option>{% endfor %}</select></div>
   <div style="width:120px"><label>Amount *</label><input type="number" step="0.01" name="amount" required></div>
   <div style="width:220px"><label>Receipt (optional)</label><input type="file" name="receipt" accept=".pdf,image/*"></div>
   <button class="primary">Add expense</button>
 </form>
-<table><thead><tr><th>Date</th><th>Name</th><th>Description</th><th class="num">Amount</th><th>Receipt</th><th>Invoice</th><th></th></tr></thead><tbody>
+<table><thead><tr><th>Date</th><th>Name</th><th>Description</th><th>Category</th><th class="num">Amount</th><th>Receipt</th><th>Invoice</th><th></th></tr></thead><tbody>
 {% for x in expenses %}{% set fid = 'x%d'|format(x.id) %}<tr>
   <td><input form="{{ fid }}" type="date" name="expense_date" value="{{ x.expense_date }}"></td><td><input form="{{ fid }}" name="name" value="{{ x.name }}"></td>
-  <td><input form="{{ fid }}" name="description" value="{{ x.description or '' }}"></td><td><input form="{{ fid }}" type="number" step="0.01" name="amount" value="{{ x.amount }}" style="text-align:right"></td>
+  <td><input form="{{ fid }}" name="description" value="{{ x.description or '' }}"></td>
+  <td><select form="{{ fid }}" name="category"><option value="">—</option>{% for c in EXPENSE_CATEGORIES %}<option {{ 'selected' if x.category == c }}>{{ c }}</option>{% endfor %}</select></td><td><input form="{{ fid }}" type="number" step="0.01" name="amount" value="{{ x.amount }}" style="text-align:right"></td>
   <td>{% if x.receipt_file %}<a href="/receipts/{{ x.id }}" target="_blank">View</a><br>{% endif %}<input form="{{ fid }}" type="file" name="receipt" accept=".pdf,image/*" style="width:180px;font-size:11px"></td>
   <td>{% if x.invoice_id %}<a href="/invoices/{{ x.invoice_id }}">#{{ x.invoice_number }}</a> <span class="badge {{ 'paid' if x.invoice_status=='paid' else 'billed' }}">{{ 'paid' if x.invoice_status=='paid' else 'billed' }}</span>{% else %}<span class="muted">not billed</span>{% endif %}</td>
   <td style="white-space:nowrap"><form id="{{ fid }}" method="post" action="/expenses/{{ x.id }}" enctype="multipart/form-data"><button class="sm">Save</button> <button class="sm danger" name="delete" value="1">Delete</button></form></td></tr>
-{% else %}<tr><td colspan="7" class="muted">No expenses.</td></tr>{% endfor %}
-</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">{{ expenses|sum(attribute='amount')|money }}</td><td colspan="3"></td></tr></tfoot></table>
+{% else %}<tr><td colspan="8" class="muted">No expenses.</td></tr>{% endfor %}
+</tbody><tfoot><tr><td colspan="4">Total</td><td class="num">{{ expenses|sum(attribute='amount')|money }}</td><td colspan="3"></td></tr></tfoot></table>
 <p class="muted" style="font-size:12px">Expenses are billed at cost on the next invoice, in their own section with a subtotal.</p>
 
 {% elif tab=='invoices' %}

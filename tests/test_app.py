@@ -879,3 +879,29 @@ def test_restore_from_backup(client, tmp_path, monkeypatch):
                     content_type="multipart/form-data", follow_redirects=True).data.decode()
     assert "Restored" in r
     assert client.get("/projects/1").status_code == 200
+
+
+def test_tax_summary_and_business_expenses(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/projects/1/expenses", data={"expense_date": "2026-11-05", "name": "Parking", "amount": "20",
+                                              "category": "Travel"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "expense_id": ["1"],
+                                       "invoice_date": "2026-12-01"})
+    client.post("/invoices/1/status", data={"status": "paid", "paid_date": "2026-12-15"})
+    r = client.post("/expenses", data={"expense_date": "2026-03-01", "name": "Laptop", "category": "Equipment",
+                                       "amount": "1200", "receipt": (io.BytesIO(b"%PDF-1.4"), "r.pdf")},
+                    content_type="multipart/form-data", follow_redirects=True)
+    assert "Laptop" in r.data.decode()
+    client.post("/expenses", data={"expense_date": "2026-04-01", "name": "Mystery", "category": "Bogus", "amount": "5"})
+    assert client.get("/expenses/business/1/receipt").status_code == 200
+    page = client.get("/reports/tax?year=2026").data.decode()
+    assert "Tax summary 2026" in page and "Equipment" in page and "Travel" in page and "Uncategorized" in page
+    csvt = client.get("/reports/tax?year=2026&format=csv").data.decode()
+    assert "Total expenses,,,1225.0" in csvt
+    with client.app.app_context():
+        from timetracker import invoicing
+        total = invoicing.totals(1)["total"]
+    assert f"Total income,{total}" in csvt
+    client.post("/expenses/business/2", data={"delete": "1"})
+    assert "Mystery" not in client.get("/expenses?year=2026").data.decode()

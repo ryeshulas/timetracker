@@ -1,0 +1,30 @@
+{% extends "base.html" %}{% block body %}
+<div class="row" style="justify-content:space-between"><h1>Tax summary {{ year }}</h1>
+<form method="get" class="row"><div style="width:110px"><input type="number" name="year" value="{{ year }}"></div><button>Show</button> <a class="btn" href="?year={{ year }}&format=csv">Download CSV (opens in Excel)</a></form></div>
+<p class="muted">Income is counted when you were paid (cash basis), using each invoice's paid date. Expenses are counted by their date. This is a summary to help with your Schedule C or to hand to your accountant, not tax advice.</p>
+
+<div class="tiles" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
+  <div class="card"><div class="muted">Income received</div><div style="font-size:22px;font-weight:700">{{ tot_income|money }}</div></div>
+  <div class="card"><div class="muted">Expenses</div><div style="font-size:22px;font-weight:700">{{ tot_exp|money }}</div></div>
+  <div class="card"><div class="muted">Net</div><div style="font-size:22px;font-weight:700">{{ (tot_income - tot_exp)|money }}</div></div>
+</div>
+
+<h2>Income received by client</h2>
+<table><thead><tr><th>Client</th><th class="num">Invoices paid</th><th class="num">Includes reimbursed expenses</th><th class="num">Amount</th></tr></thead><tbody>
+{% for client, c in income %}<tr><td>{{ client }}{% if c.estimated %}<div class="muted" style="font-size:12px">Includes {{ c.estimated|money }} estimated for time paid in your previous app (hours × project rate, by month worked).</div>{% endif %}</td>
+<td class="num">{{ c.count }}</td><td class="num">{{ c.reimbursed|money }}</td><td class="num">{{ c.amount|money }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No payments recorded in {{ year }}.</td></tr>{% endfor %}
+</tbody><tfoot><tr><td colspan="3">Total income</td><td class="num">{{ tot_income|money }}</td></tr></tfoot></table>
+
+<h2>Expenses by category</h2>
+<table><thead><tr><th>Category</th><th class="num">Items</th><th class="num">Business expenses</th><th class="num">Billed to clients</th><th class="num">Total</th></tr></thead><tbody>
+{% for cat, v in cats %}<tr><td>{{ cat }}</td><td class="num">{{ v.n }}</td><td class="num">{{ v.business|money }}</td><td class="num">{{ v.project|money }}</td><td class="num">{{ (v.business + v.project)|money }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No expenses in {{ year }}.</td></tr>{% endfor %}
+</tbody><tfoot><tr><td colspan="4">Total expenses</td><td class="num">{{ tot_exp|money }}</td></tr></tfoot></table>
+<p class="muted" style="font-size:12px">"Billed to clients" are project expenses you passed on at cost; what the client paid you back is part of income above. Add or categorize expenses on the <a href="/expenses?year={{ year }}">Business expenses</a> page or on a project's Expenses tab.</p>
+
+{% if details %}<h2>Payments</h2>
+<table><thead><tr><th>Paid</th><th>Client</th><th>Invoice</th><th class="num">Amount</th></tr></thead><tbody>
+{% for d in details %}<tr><td>{{ d.date|shortdate }}</td><td>{{ d.client }}</td><td><a href="/invoices/{{ d.id }}">{{ d.what }}</a></td><td class="num">{{ d.amount|money }}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+{% endblock %}

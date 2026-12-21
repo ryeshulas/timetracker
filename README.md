@@ -151,3 +151,19 @@ python -m pytest -q    # tests
 ```
 
 Set `TIMETRACKER_DB=/path/to/file.db` to keep the data elsewhere.
+
+## Payment reminders
+
+When a Sent invoice is past its due date, its page (and the dashboard's Overdue list) has a **Send reminder** button. It opens the same send screen with the reminder text from Settings › Payment reminders; the invoice status doesn't change. Turn on automatic reminders in Settings to have them go out by themselves between 8 AM and 6 PM: the first one a set number of days after the due date, then every N days, up to a maximum count. Test projects never get automatic reminders.
+
+## Restoring a backup
+
+Settings › Nightly backup lists the backups in the backup folder, each with a **Restore** button, and also lets you upload a backup zip. Restoring replaces all data (including the sign-in password and uploaded files) with the backup's. A backup of the current data is always made first, so a restore can be undone by restoring that one.
+
+## Rate changes
+
+On a project's Settings tab, **Rate changes** lets you set a new hourly rate that starts on a date. Time worked before that date keeps the old rate on invoices; if one invoice spans both, the task shows on two lines, one per rate.
+
+## Tax summary
+
+Reports › **Tax summary** shows income received in a year (by paid date) by client, and expenses by category, with a CSV download. Categorize project expenses on the project's Expenses tab; costs you don't bill to anyone go on Reports › **Business expenses**.

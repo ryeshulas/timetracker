@@ -41,6 +41,13 @@ def _secret_key():
     return key
 
 
+# Roughly the expense lines of IRS Schedule C, plus a few common ones for a consulting business
+EXPENSE_CATEGORIES = ["Advertising", "Bank and payment fees", "Car and truck", "Commissions and fees", "Contract labor",
+                      "Education and training", "Equipment", "Insurance", "Legal and professional services",
+                      "Meals", "Office expense", "Phone and internet", "Rent or lease", "Repairs and maintenance",
+                      "Software and subscriptions", "Supplies", "Taxes and licenses", "Travel", "Utilities", "Other"]
+
+
 def create_app():
     init_db()
     app = Flask(__name__)
@@ -69,6 +76,7 @@ def create_app():
                 _asset_v[filename] = "0"
         return url_for("static", filename=filename, v=_asset_v[filename])
     app.jinja_env.globals["asset"] = asset
+    app.jinja_env.globals["EXPENSE_CATEGORIES"] = EXPENSE_CATEGORIES
     if os.environ.get("TIMETRACKER_BEHIND_PROXY", "1") == "1":
         from werkzeug.middleware.proxy_fix import ProxyFix
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -785,8 +793,9 @@ def create_app():
         if not form("name") or num("amount") is None:
             flash("Expense needs a name and an amount.", "err")
         else:
-            xid = ex("INSERT INTO expenses(project_id, expense_date, name, description, amount) VALUES (?,?,?,?,?)",
-                     (pid, form("expense_date", today().isoformat()), form("name"), form("description"), num("amount")))
+            xid = ex("INSERT INTO expenses(project_id, expense_date, name, description, amount, category) VALUES (?,?,?,?,?,?)",
+                     (pid, form("expense_date", today().isoformat()), form("name"), form("description"), num("amount"),
+                      form("category") if form("category") in EXPENSE_CATEGORIES else None))
             _save_receipt(xid)
             flash("Expense added.", "ok")
         return redirect(url_for("project_view", pid=pid, tab="expenses"))
@@ -798,9 +807,9 @@ def create_app():
             ex("DELETE FROM expenses WHERE id = ?", (xid,))
             flash("Expense deleted.", "ok")
         else:
-            ex("UPDATE expenses SET expense_date=?, name=?, description=?, amount=? WHERE id=?",
+            ex("UPDATE expenses SET expense_date=?, name=?, description=?, amount=?, category=? WHERE id=?",
                (form("expense_date", x["expense_date"]), form("name", x["name"]), form("description"),
-                num("amount", x["amount"]), xid))
+                num("amount", x["amount"]), form("category") if form("category") in EXPENSE_CATEGORIES else None, xid))
             _save_receipt(xid)
             flash("Expense saved.", "ok")
         return redirect(url_for("project_view", pid=x["project_id"], tab="expenses"))
@@ -1432,6 +1441,148 @@ def create_app():
         client_ids = {r["name"]: r["id"] for r in q("SELECT id, name FROM clients")}
         return render_template("reports.html", year=year, months=months, table=sorted(table.items()),
                                client_ids=client_ids, grand=grand)
+
+    # ---------------------------------------------------------------- business expenses and tax summary
+    def _save_biz_receipt(bid):
+        f = request.files.get("receipt")
+        if not f or not f.filename:
+            return
+        ext = os.path.splitext(f.filename)[1].lower()
+        if ext not in RECEIPT_TYPES:
+            flash("Receipts must be a PDF or an image.", "err")
+            return
+        folder = data_dir() / "receipts"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"business-{bid}-{secrets.token_hex(4)}{ext}"
+        f.save(folder / name)
+        old = q("SELECT receipt_file FROM business_expenses WHERE id = ?", (bid,), one=True)["receipt_file"]
+        if old and (folder / old).exists():
+            (folder / old).unlink()
+        ex("UPDATE business_expenses SET receipt_file = ? WHERE id = ?", (name, bid))
+
+    def _category():
+        return form("category") if form("category") in EXPENSE_CATEGORIES else None
+
+    @app.route("/expenses", methods=["GET", "POST"])
+    def business_expenses():
+        year = request.args.get("year", type=int) or today().year
+        if request.method == "POST":
+            if not form("name") or num("amount") is None:
+                flash("Expense needs a name and an amount.", "err")
+            else:
+                bid = ex("INSERT INTO business_expenses(expense_date, name, category, amount, notes) VALUES (?,?,?,?,?)",
+                         (form("expense_date", today().isoformat()), form("name"), _category(), num("amount"), form("notes")))
+                _save_biz_receipt(bid)
+                flash("Expense added.", "ok")
+            return redirect(url_for("business_expenses", year=year))
+        rows = q("SELECT * FROM business_expenses WHERE strftime('%Y', expense_date) = ? ORDER BY expense_date DESC, id DESC",
+                 (str(year),))
+        return render_template("business_expenses.html", rows=rows, year=year, today=today().isoformat())
+
+    @app.route("/expenses/business/<int:bid>", methods=["POST"])
+    def business_expense_edit(bid):
+        x = get_or_404("SELECT * FROM business_expenses WHERE id = ?", bid)
+        if form("delete"):
+            if x["receipt_file"]:
+                (data_dir() / "receipts" / x["receipt_file"]).unlink(missing_ok=True)
+            ex("DELETE FROM business_expenses WHERE id = ?", (bid,))
+            flash("Expense deleted.", "ok")
+        else:
+            ex("UPDATE business_expenses SET expense_date=?, name=?, category=?, amount=?, notes=? WHERE id=?",
+               (form("expense_date", x["expense_date"]), form("name", x["name"]), _category(),
+                num("amount", x["amount"]), form("notes"), bid))
+            _save_biz_receipt(bid)
+            flash("Expense saved.", "ok")
+        return redirect(url_for("business_expenses", year=x["expense_date"][:4]))
+
+    @app.route("/expenses/business/<int:bid>/receipt")
+    def business_receipt(bid):
+        from flask import send_from_directory
+        x = get_or_404("SELECT receipt_file FROM business_expenses WHERE id = ?", bid)
+        if not x["receipt_file"]:
+            abort(404)
+        return send_from_directory(data_dir() / "receipts", x["receipt_file"])
+
+    @app.route("/reports/tax")
+    def tax_summary():
+        year = request.args.get("year", type=int) or today().year
+        y = str(year)
+        # income actually received this year, by client (cash basis, by paid date)
+        income = {}
+        details = []
+        for i in q("""SELECT i.*, c.name AS client FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+                      LEFT JOIN projects p ON p.id = i.project_id
+                      WHERE i.status = 'paid' AND strftime('%Y', i.paid_date) = ?""" + no_test() + """
+                      ORDER BY i.paid_date""", (y,)):
+            t = invoicing.totals(i["id"])
+            amt = i["paid_amount"] if i["paid_amount"] is not None else t["total"]
+            reimb = t.get("expense_subtotal", 0) or 0
+            c = income.setdefault(i["client"] or "No client", {"amount": 0.0, "reimbursed": 0.0, "count": 0, "estimated": 0.0})
+            c["amount"] += amt
+            c["reimbursed"] += reimb
+            c["count"] += 1
+            details.append({"date": i["paid_date"], "client": i["client"] or "No client", "what": f"Invoice {i['number']}",
+                            "amount": amt, "id": i["id"]})
+        prev = q("""SELECT c.name AS client, SUM(e.seconds / 3600.0 * p.hourly_rate) AS amt
+                    FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
+                    LEFT JOIN clients c ON c.id = p.client_id
+                    WHERE e.invoice_id IS NULL AND e.imported_state = 'paid'""" + no_test() + """
+                      AND strftime('%Y', e.entry_date) = ? GROUP BY client""", (y,))
+        for r in prev:
+            if r["amt"]:
+                c = income.setdefault(r["client"] or "No client", {"amount": 0.0, "reimbursed": 0.0, "count": 0, "estimated": 0.0})
+                c["estimated"] += round(r["amt"], 2)
+                c["amount"] += round(r["amt"], 2)
+        # expenses by category: business expenses plus expenses on projects (billed to clients at cost)
+        cats = {}
+        for r in q("SELECT COALESCE(category, '') AS cat, SUM(amount) AS amt, COUNT(*) AS n FROM business_expenses "
+                   "WHERE strftime('%Y', expense_date) = ? GROUP BY cat", (y,)):
+            cats.setdefault(r["cat"] or "Uncategorized", {"business": 0.0, "project": 0.0, "n": 0})
+            cats[r["cat"] or "Uncategorized"]["business"] += r["amt"]
+            cats[r["cat"] or "Uncategorized"]["n"] += r["n"]
+        for r in q("""SELECT COALESCE(x.category, '') AS cat, SUM(x.amount) AS amt, COUNT(*) AS n FROM expenses x
+                      JOIN projects p ON p.id = x.project_id WHERE strftime('%Y', x.expense_date) = ?""" + no_test() + """
+                      GROUP BY cat""", (y,)):
+            cats.setdefault(r["cat"] or "Uncategorized", {"business": 0.0, "project": 0.0, "n": 0})
+            cats[r["cat"] or "Uncategorized"]["project"] += r["amt"]
+            cats[r["cat"] or "Uncategorized"]["n"] += r["n"]
+        order = {c: n for n, c in enumerate(EXPENSE_CATEGORIES + ["Uncategorized"])}
+        cats = sorted(cats.items(), key=lambda kv: order.get(kv[0], 99))
+        tot_income = round(sum(c["amount"] for c in income.values()), 2)
+        tot_exp = round(sum(v["business"] + v["project"] for _, v in cats), 2)
+        if request.args.get("format") == "csv":
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow([f"Tax summary {year}"])
+            w.writerow([])
+            w.writerow(["Income received (by paid date)", "Client", "Amount", "Of which previous-app estimate", "Of which reimbursed expenses"])
+            for client, c in sorted(income.items()):
+                w.writerow(["", client, round(c["amount"], 2), round(c["estimated"], 2), round(c["reimbursed"], 2)])
+            w.writerow(["", "Total income", tot_income])
+            w.writerow([])
+            w.writerow(["Expenses", "Category", "Business expenses", "Billed to clients", "Total"])
+            for cat, v in cats:
+                w.writerow(["", cat, round(v["business"], 2), round(v["project"], 2), round(v["business"] + v["project"], 2)])
+            w.writerow(["", "Total expenses", "", "", tot_exp])
+            w.writerow([])
+            w.writerow(["Net (income minus expenses)", "", round(tot_income - tot_exp, 2)])
+            w.writerow([])
+            w.writerow(["Payments", "Date", "Client", "Invoice", "Amount"])
+            for d in details:
+                w.writerow(["", d["date"], d["client"], d["what"], round(d["amount"], 2)])
+            w.writerow([])
+            w.writerow(["Expense detail", "Date", "Name", "Category", "Amount", "Where"])
+            for r in q("SELECT expense_date, name, category, amount FROM business_expenses WHERE strftime('%Y', expense_date) = ? "
+                       "ORDER BY expense_date", (y,)):
+                w.writerow(["", r["expense_date"], r["name"], r["category"] or "Uncategorized", r["amount"], "Business"])
+            for r in q("""SELECT x.expense_date, x.name, x.category, x.amount, p.name AS project FROM expenses x
+                          JOIN projects p ON p.id = x.project_id WHERE strftime('%Y', x.expense_date) = ?""" + no_test() + """
+                          ORDER BY x.expense_date""", (y,)):
+                w.writerow(["", r["expense_date"], r["name"], r["category"] or "Uncategorized", r["amount"], r["project"]])
+            return Response(buf.getvalue(), mimetype="text/csv",
+                            headers={"Content-Disposition": f"attachment; filename=tax-summary-{year}.csv"})
+        return render_template("tax_summary.html", year=year, income=sorted(income.items()), cats=cats,
+                               tot_income=tot_income, tot_exp=tot_exp, details=details)
 
     # ---------------------------------------------------------------- import
     def _csv_text():
