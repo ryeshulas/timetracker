@@ -57,6 +57,7 @@
     <label style="margin-top:8px">Task notes</label><textarea name="notes" rows="6">{{ t.notes or '' }}</textarea>
     <p><button class="primary">Save task</button></p>
   </form>
+  {% with upload_url='/tasks/%d/files'|format(t.id), back='/tasks/%d'|format(t.id) %}{% include "_attachments.html" %}{% endwith %}
   <form method="post" action="/tasks/{{ t.id }}/delete" data-confirm="Click again to delete task and its time"><button class="danger">Delete task</button></form>
 </div>
 </div>

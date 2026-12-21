@@ -3,7 +3,8 @@
   <h1>Invoice {{ inv.number }} <span class="badge {{ inv.status }}">{{ inv.status }}</span>{% if inv.auto_generated %} <span class="muted" style="font-size:13px">created automatically</span>{% endif %}</h1>
   <div>
     <a class="btn" href="/invoices/{{ inv.id }}/print" target="_blank">Print</a>
-    <a class="btn" href="/invoices/{{ inv.id }}/pdf">PDF</a>
+    <a class="btn" href="/invoices/{{ inv.id }}/pdf?inline=1" target="_blank">View PDF</a>
+    <a class="btn" href="/invoices/{{ inv.id }}/pdf">Download PDF</a>
     <a class="btn" href="/invoices/{{ inv.id }}/xlsx">Excel</a>
     {% if not edit %}<a class="btn primary" href="?edit=1">Edit</a>{% endif %}
   </div>
@@ -60,4 +61,6 @@
 </tbody><tfoot><tr><td colspan="4">Total</td><td class="num">{{ entries|sum(attribute='seconds')|hm }}</td></tr></tfoot></table></div>
 {% endif %}
 <form method="post" action="/invoices/{{ inv.id }}/delete" class="noprint" data-confirm="Click again to delete invoice" style="margin-top:12px"><button class="danger">Delete invoice</button></form>
+<div class="noprint">{% with upload_url='/invoices/%d/files'|format(inv.id), back='/invoices/%d'|format(inv.id) %}{% include "_attachments.html" %}{% endwith %}
+<p class="muted" style="font-size:12px;margin-top:-6px">Old invoices you import keep their original Excel file here. You can add a signed copy or anything else too.</p></div>
 {% endblock %}

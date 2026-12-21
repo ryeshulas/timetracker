@@ -40,7 +40,9 @@
     <div style="width:140px"><label>Invoice #</label><input name="number" value="{{ number }}"></div>
     <div style="width:170px"><label>Invoice date</label><input type="date" name="invoice_date" value="{{ today }}"></div>
     <div style="width:170px"><label>Due date</label><input type="date" name="due_date" value="{{ due }}"></div>
-    <button class="primary">Create invoice</button> <a class="btn" href="/invoices">Cancel</a>
+    <button class="primary">Create invoice</button>
+    <button name="preview" value="1" formtarget="_blank" title="Opens the invoice as a PDF in a new tab. Nothing is saved.">Preview PDF</button>
+    <a class="btn" href="/invoices">Cancel</a>
   </div>
   <p class="muted" style="font-size:12px">Each task becomes one line with its hours added up, priced at the project rate. You can edit lines after creating it.</p>
 </form>

@@ -90,7 +90,7 @@ def unbilled_expenses(project_id, before=None):
 
 
 def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_date=None,
-                   auto=False, fixed_fee=None, fee_label=None, number=None, period=None):
+                   auto=False, fixed_fee=None, fee_label=None, number=None, period=None, commit=True):
     db = get_db()
     p = q("""SELECT p.*, c.due_days, c.payment_terms FROM projects p LEFT JOIN clients c ON c.id = p.client_id
              WHERE p.id = ?""", (project_id,), one=True)
@@ -157,7 +157,8 @@ def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_da
             pos += 1
         db.execute(f"UPDATE expenses SET invoice_id = ? WHERE id IN ({marks}) AND invoice_id IS NULL",
                    [inv_id, *expense_ids])
-    db.commit()
+    if commit:
+        db.commit()
     return inv_id
 
 

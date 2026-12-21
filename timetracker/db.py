@@ -153,6 +153,17 @@ CREATE TABLE IF NOT EXISTS timers (
     adjust_seconds INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+    task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    invoice_id INTEGER REFERENCES invoices(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,        -- name as uploaded
+    stored TEXT NOT NULL,          -- file name under data/attachments
+    size INTEGER,
+    uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS ix_entries_task ON time_entries(task_id);
 CREATE INDEX IF NOT EXISTS ix_entries_date ON time_entries(entry_date);
 CREATE INDEX IF NOT EXISTS ix_entries_invoice ON time_entries(invoice_id);

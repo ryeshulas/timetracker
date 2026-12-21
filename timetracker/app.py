@@ -1,4 +1,5 @@
 """Flask web app: routes and page handlers."""
+import base64
 import csv
 import io
 import os
@@ -11,7 +12,7 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import importer, invoicing, recurrence, timers
+from . import attachments, importer, invoicing, recurrence, timers
 from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
 from .exports import to_pdf, to_xlsx
 from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
@@ -49,6 +50,7 @@ def create_app():
         # set TIMETRACKER_HTTPS=1 when the app is served over https (recommended on the internet)
         SESSION_COOKIE_SECURE=os.environ.get("TIMETRACKER_HTTPS") == "1",
         PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+        MAX_CONTENT_LENGTH=100 * 1024 * 1024,  # largest upload: 100 MB
     )
     app.teardown_appcontext(close_db)
     if os.environ.get("TIMETRACKER_BEHIND_PROXY", "1") == "1":
@@ -184,14 +186,15 @@ def create_app():
             sql += " AND p.status != 'closed'"
         return q(sql + " ORDER BY CASE p.status WHEN 'open' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, p.is_test, p.name")
 
-    def task_rows(project_id):
+    def task_rows(project_id, hide_done=False):
+        done = " AND k.status != 'completed'" if hide_done else ""
         order = "CASE k.status WHEN 'in_progress' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END, k.position, k.id"
         return q(f"""SELECT k.*, COALESCE((SELECT SUM(seconds) FROM time_entries e WHERE e.task_id = k.id), 0) AS secs,
                        COALESCE((SELECT SUM(seconds) FROM time_entries e WHERE e.task_id = k.id
                                  AND e.invoice_id IS NULL AND e.imported_state IS NULL), 0) AS unbilled,
                        (SELECT COUNT(*) FROM time_entries e WHERE e.task_id = k.id) AS nentries,
                        (SELECT MAX(entry_date) FROM time_entries e WHERE e.task_id = k.id) AS last_date
-                     FROM tasks k WHERE k.project_id = ? ORDER BY {order}""", (project_id,))
+                     FROM tasks k WHERE k.project_id = ?{done} ORDER BY {order}""", (project_id,))
 
     def board_tasks(project_id):
         """Tasks by column. Completed shows only this month's unless ?all_done=1."""
@@ -252,9 +255,9 @@ def create_app():
                             "total": sum(m["secs"] for m in months), "expenses": exp})
         view = request.args.get("view", "board")
         pid = request.args.get("project", type=int) or (projects[0]["id"] if projects else None)
-        state = request.args.get("state", "all")
+        state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
         board = board_tasks(pid) if (view == "board" and pid) else None
-        tasks = task_rows(pid) if (view == "tasks" and pid) else None
+        tasks = task_rows(pid, request.args.get("hide_done") == "1") if (view == "tasks" and pid) else None
         entries = None
         if view == "entries":
             sql, args = _entry_sql({"project_id": pid, "state": state})
@@ -469,14 +472,15 @@ def create_app():
                      (pid,))
         invoices = q("SELECT * FROM invoices WHERE project_id = ? ORDER BY invoice_date DESC, id DESC", (pid,))
         inv_totals = {i["id"]: invoicing.totals(i["id"])["total"] for i in invoices}
-        state = request.args.get("state", "all")
+        state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
         entries = tasks = None
         if tab == "entries":
             sql, args = _entry_sql({"project_id": pid, "state": state})
             entries = q(sql, args)
         if tab == "tasks":
-            tasks = task_rows(pid)
-        return render_template("project_view.html", p=p, tab=tab, board=board_tasks(pid), expenses=expenses,
+            tasks = task_rows(pid, request.args.get("hide_done") == "1")
+        files = attachments.for_("project_id", pid) if tab == "files" else []
+        return render_template("project_view.html", p=p, tab=tab, board=board_tasks(pid), expenses=expenses, files=files,
                                entries=entries, tasks=tasks, state=state,
                                invoices=invoices, inv_totals=inv_totals,
                                clients=q("SELECT * FROM clients ORDER BY name"),
@@ -522,6 +526,53 @@ def create_app():
         if old and (folder / old).exists():
             (folder / old).unlink()
         ex("UPDATE expenses SET receipt_file = ? WHERE id = ?", (name, xid))
+
+    def _upload(**owner):
+        n = 0
+        for f in request.files.getlist("files"):
+            if f and f.filename:
+                attachments.save(f, f.filename, **owner)
+                n += 1
+        flash(f"{n} file{'s' if n != 1 else ''} uploaded." if n else "Choose a file to upload.", "ok" if n else "err")
+
+    @app.route("/projects/<int:pid>/files", methods=["POST"])
+    def project_files(pid):
+        get_or_404("SELECT id FROM projects WHERE id = ?", pid)
+        _upload(project_id=pid)
+        return back(url_for("project_view", pid=pid, tab="files"))
+
+    @app.route("/tasks/<int:tid>/files", methods=["POST"])
+    def task_files(tid):
+        get_or_404("SELECT id FROM tasks WHERE id = ?", tid)
+        _upload(task_id=tid)
+        return back(url_for("task_view", tid=tid))
+
+    @app.route("/invoices/<int:iid>/files", methods=["POST"])
+    def invoice_files(iid):
+        get_or_404("SELECT id FROM invoices WHERE id = ?", iid)
+        _upload(invoice_id=iid)
+        return back(url_for("invoice_view", iid=iid))
+
+    @app.route("/files/<int:fid>")
+    def file_get(fid):
+        from flask import send_from_directory
+        a = get_or_404("SELECT * FROM attachments WHERE id = ?", fid)
+        ext = os.path.splitext(a["filename"])[1].lower()
+        inline = ext in attachments.INLINE_TYPES and not request.args.get("download")
+        return send_from_directory(attachments.folder(), a["stored"], as_attachment=not inline,
+                                   download_name=a["filename"])
+
+    @app.route("/files/<int:fid>/delete", methods=["POST"])
+    def file_delete(fid):
+        a = attachments.delete(fid)
+        if not a:
+            abort(404)
+        flash(f"Deleted {a['filename']}.", "ok")
+        if a["task_id"]:
+            return back(url_for("task_view", tid=a["task_id"]))
+        if a["invoice_id"]:
+            return back(url_for("invoice_view", iid=a["invoice_id"]))
+        return back(url_for("project_view", pid=a["project_id"], tab="files"))
 
     @app.route("/receipts/<int:xid>")
     def receipt(xid):
@@ -594,7 +645,7 @@ def create_app():
                        LEFT JOIN invoices i ON i.id = e.invoice_id WHERE e.task_id = ?
                        ORDER BY e.entry_date DESC, e.start_time DESC""", (tid,))
         tm = next((x for x in timers.active_timers() if x["task_id"] == tid), None)
-        return render_template("task_view.html", t=t, entries=entries, timer=tm,
+        return render_template("task_view.html", t=t, entries=entries, timer=tm, files=attachments.for_("task_id", tid),
                                total=sum(e["seconds"] for e in entries), today=today().isoformat())
 
     @app.route("/tasks/<int:tid>/delete", methods=["POST"])
@@ -826,6 +877,23 @@ def create_app():
     def invoice_new():
         projects = project_list()
         pid = request.values.get("project_id", type=int) or (projects[0]["id"] if projects else None)
+        if request.method == "POST" and request.form.get("preview"):
+            entry_ids = [int(x) for x in request.form.getlist("entry_id")]
+            expense_ids = [int(x) for x in request.form.getlist("expense_id")]
+            fee = num("fixed_fee") if request.form.get("include_fee") else None
+            if not entry_ids and not expense_ids and not fee:
+                return Response("Pick at least one time entry, expense or fee to preview.", mimetype="text/plain")
+            db = get_db()
+            try:
+                inv_id = invoicing.create_invoice(pid, entry_ids, expense_ids, form("invoice_date"), form("due_date"),
+                                                  fixed_fee=fee, fee_label=form("fee_label") or "Fee",
+                                                  number=form("number"), commit=False)
+                inv, client, project, t = _invoice_bundle(inv_id)
+                data = to_pdf(inv, client, project, settings(), t)
+            finally:
+                db.rollback()  # a preview never saves anything
+            return Response(data, mimetype="application/pdf",
+                            headers={"Content-Disposition": 'inline; filename="invoice-preview.pdf"'})
         if request.method == "POST" and request.form.get("create"):
             entry_ids = [int(x) for x in request.form.getlist("entry_id")]
             expense_ids = [int(x) for x in request.form.getlist("expense_id")]
@@ -879,6 +947,7 @@ def create_app():
                       + f"?subject={quote(subject)}&body={quote(body)}")
         return render_template("invoice_view.html", inv=inv, client=client, project=project, t=t, entries=entries,
                                recipients=recipients, mailto=mailto, addresses=addresses, edit=request.args.get("edit") == "1",
+                               files=attachments.for_("invoice_id", iid),
                                today=today().isoformat())
 
     @app.route("/invoices/<int:iid>/print")
@@ -998,6 +1067,8 @@ def create_app():
             amt = round(r["amt"] or 0, 2)
             row(r["client"])["invoiced"][int(r["m"]) - 1] += amt
             row(r["client"])["paid"][int(r["m"]) - 1] += amt
+        grand = {k: [round(sum(d[k][m] for d in table.values()), 2) for m in range(12)]
+                 for k in ("hours", "invoiced", "paid", "expenses")}
         if request.args.get("format") == "csv":
             buf = io.StringIO()
             w = csv.writer(buf)
@@ -1005,11 +1076,14 @@ def create_app():
             for client, d in sorted(table.items()):
                 for k, vals in d.items():
                     w.writerow([client, k, *[round(v, 2) for v in vals], round(sum(vals), 2)])
+            if table:
+                for k, vals in grand.items():
+                    w.writerow(["All clients", k, *vals, round(sum(vals), 2)])
             return Response(buf.getvalue(), mimetype="text/csv",
                             headers={"Content-Disposition": f"attachment; filename=summary-{year}.csv"})
         client_ids = {r["name"]: r["id"] for r in q("SELECT id, name FROM clients")}
         return render_template("reports.html", year=year, months=months, table=sorted(table.items()),
-                               client_ids=client_ids)
+                               client_ids=client_ids, grand=grand)
 
     # ---------------------------------------------------------------- import
     def _csv_text():
@@ -1096,7 +1170,10 @@ def create_app():
                 if not f.filename:
                     continue
                 try:
-                    invs.append(parse_invoice(f.read(), f.filename))
+                    raw = f.read()
+                    parsed = parse_invoice(raw, f.filename)
+                    parsed["file_b64"] = base64.b64encode(raw).decode()
+                    invs.append(parsed)
                 except Exception as e:  # noqa: BLE001 - report the bad file and carry on
                     errors.append(f"{f.filename}: {e}")
             for e in errors:
@@ -1129,6 +1206,9 @@ def create_app():
                  (inv["due_date"] or inv["invoice_date"]) if status == "paid" else None,
                  inv["total"] if status == "paid" else None,
                  f"Imported from {inv['filename']}")).lastrowid
+            if inv.get("file_b64"):
+                attachments.save(base64.b64decode(inv["file_b64"]), inv["filename"] or f"invoice-{inv['number']}.xlsx",
+                                 invoice_id=iid)
             for n, l in enumerate(inv["lines"]):
                 db.execute("""INSERT INTO invoice_lines(invoice_id, kind, description, qty, unit_price, position)
                               VALUES (?, 'time', ?, ?, ?, ?)""", (iid, l["description"], l["qty"], l["unit_price"], n))

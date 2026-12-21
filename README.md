@@ -71,6 +71,12 @@ The database is kept in `./data`, so updates don't touch your records.
   task line while editing does the same for that task's time.
 - Entries on a sent or paid invoice need an extra confirmation to edit.
 
+## Files
+
+Projects (Files tab), tasks and invoices each have a Files section for uploads (up to 100 MB each).
+They are stored in `data/attachments/` next to the database, so back up the whole `data` folder.
+Imported old invoices keep their original Excel file there.
+
 ## Importing from another time tracker
 
 **Settings → Import from another app** takes CSV exports. Import tasks first (into a

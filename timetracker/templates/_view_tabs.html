@@ -2,7 +2,8 @@
 <div class="ftabs sub">
   {% for k, l in [('board','Kanban board'),('tasks','Task list'),('entries','Time entries')] + extra_tabs %}
   <a class="{{ 'on' if current==k }}" href="{{ base_url }}{{ view_param }}={{ k }}">{{ l }}</a>{% endfor %}
-  {% if current == 'entries' %}<span class="tools"><form method="get" style="margin:0">
+  {% if current == 'tasks' %}<span class="tools"><label class="inline"><input type="checkbox" data-toggle-param="hide_done" {{ 'checked' if request.args.get('hide_done')=='1' }}> Hide completed</label></span>{% endif %}
+  {% if current == 'entries' %}<span class="tools"><label class="inline" style="margin-right:8px"><input type="checkbox" data-toggle-param="hide_billed" {{ 'checked' if request.args.get('hide_billed')=='1' }}> Hide billed</label><form method="get" style="margin:0;display:inline">
     {% for k, v in keep.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<input type="hidden" name="{{ view_param }}" value="entries">
-    <select name="state" onchange="this.form.submit()">{% for v,l in [('all','All billing states'),('unbilled','Not billed'),('billed','Billed'),('paid','Paid')] %}<option value="{{ v }}" {{ 'selected' if state==v }}>{{ l }}</option>{% endfor %}</select></form></span>{% endif %}
+    {% if request.args.get('hide_billed')=='1' %}<input type="hidden" name="hide_billed" value="1">{% endif %}<select name="state" onchange="this.form.submit()" {{ 'disabled' if request.args.get('hide_billed')=='1' }}>{% for v,l in [('all','All billing states'),('unbilled','Not billed'),('billed','Billed'),('paid','Paid')] %}<option value="{{ v }}" {{ 'selected' if state==v }}>{{ l }}</option>{% endfor %}</select></form></span>{% endif %}
 </div>

@@ -413,6 +413,9 @@ def test_import_old_excel_invoices(client):
         assert invoicing.totals(i["id"])["total"] == 862.5
         assert q("SELECT COUNT(*) FROM time_entries WHERE invoice_id = ?", (i["id"],), one=True)[0] == 2
         assert invoicing.next_invoice_number(1) == "010"  # project starts at 10
+        att = q("SELECT * FROM attachments WHERE invoice_id = ?", (i["id"],), one=True)
+        assert att and att["filename"] == "Invoice - September.xlsx"
+    assert client.get(f"/files/{att['id']}").data == data  # original Excel kept with the invoice
     # report counts the invoice once, not again for the previous-app entry
     rep = client.get("/reports?year=2026&format=csv").data.decode()
     paid = [l for l in rep.splitlines() if ",paid," in l][0].split(",")
@@ -457,3 +460,47 @@ def test_board_hides_old_completed(client):
     assert "New Price Matrix" not in page and "1 older hidden" in page
     assert "New Price Matrix" in client.get("/projects/1?all_done=1").data.decode()
     assert b'class="btn sm edit" href="/clients/1"' in client.get("/clients").data
+
+
+def test_files_filters_totals_and_preview(client):
+    make_project(client)
+    # files on a project and a task
+    r = client.post("/projects/1/files", data={"files": [(io.BytesIO(b"%PDF-1.4 hi"), "Contract.pdf"),
+                                                           (io.BytesIO(b"a,b"), "notes.csv")]},
+                    content_type="multipart/form-data")
+    assert r.status_code == 302
+    assert b"Contract.pdf" in client.get("/projects/1?tab=files").data
+    client.post("/tasks/1/files", data={"files": [(io.BytesIO(b"img"), "shot.png")]}, content_type="multipart/form-data")
+    page = client.get("/tasks/1").data.decode()
+    assert "shot.png" in page
+    r = client.get("/files/1")
+    assert r.data == b"%PDF-1.4 hi" and "inline" in r.headers.get("Content-Disposition", "inline")
+    assert "attachment" in client.get("/files/2").headers["Content-Disposition"]
+    client.post("/files/1/delete")
+    assert b">Contract.pdf</a>" not in client.get("/projects/1?tab=files").data
+    assert client.get("/files/1").status_code == 404
+    # hide completed tasks / hide billed entries
+    client.post("/tasks/2/move", json={"status": "completed", "order": [2]})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-04", "total": "1:00", "notes": "billedone"})
+    client.post("/entries/bulk", data={"entry_id": ["2"], "imported_state": "paid"})
+    page = client.get("/?project=1&view=tasks&hide_done=1").data.decode()
+    assert "New Price Matrix" in page and "Weekly Meetings" not in page.split("ftabs sub")[1]
+    assert "Weekly Meetings" in client.get("/?project=1&view=tasks").data.decode().split("ftabs sub")[1]
+    assert 'href="/entries/2?' not in client.get("/?project=1&view=entries&hide_billed=1").data.decode()
+    assert 'href="/entries/2?' in client.get("/?project=1&view=entries").data.decode()
+    # monthly totals on the report
+    assert "Monthly totals, all clients" in client.get("/reports?year=2026").data.decode()
+    rep = client.get("/reports?year=2026&format=csv").data.decode()
+    hrs = [l for l in rep.splitlines() if l.startswith("All clients,hours,")][0].split(",")
+    assert float(hrs[-1]) == 3.0
+    # preview a new invoice as PDF: nothing is saved
+    r = client.post("/invoices/new", data={"project_id": "1", "create": "1", "preview": "1", "entry_id": ["1"],
+                                           "invoice_date": "2026-12-04", "due_date": "", "number": ""})
+    assert r.mimetype == "application/pdf" and r.data[:4] == b"%PDF"
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT COUNT(*) FROM invoices", one=True)[0] == 0
+        assert q("SELECT COUNT(*) FROM invoice_lines", one=True)[0] == 0
+        assert q("SELECT invoice_id FROM time_entries WHERE id = 1", one=True)[0] is None
+    assert b"Preview PDF" in client.get("/invoices/new?project_id=1").data

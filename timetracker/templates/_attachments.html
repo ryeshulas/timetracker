@@ -1,0 +1,17 @@
+{# expects: files, upload_url, back #}
+<div class="card">
+  <h2 style="margin-top:0">Files</h2>
+  <form method="post" action="{{ upload_url }}" enctype="multipart/form-data" class="row" style="margin-bottom:10px">
+    <input type="hidden" name="back" value="{{ back }}">
+    <div class="field"><input type="file" name="files" multiple required></div>
+    <button class="primary">Upload</button>
+  </form>
+  <table><tbody>
+  {% for f in files %}<tr>
+    <td><a href="/files/{{ f.id }}" target="_blank">{{ f.filename }}</a></td>
+    <td class="muted">{{ ((f.size or 0) / 1024)|round(0)|int }} KB</td><td class="muted">{{ f.uploaded_at[:10]|shortdate }}</td>
+    <td class="right"><a class="btn sm edit" href="/files/{{ f.id }}?download=1">Download</a>
+      <form method="post" action="/files/{{ f.id }}/delete" style="display:inline" data-confirm="Click again to delete"><input type="hidden" name="back" value="{{ back }}"><button class="sm danger">Delete</button></form></td></tr>
+  {% else %}<tr><td class="muted">No files yet.</td></tr>{% endfor %}
+  </tbody></table>
+</div>

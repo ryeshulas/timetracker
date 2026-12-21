@@ -11,4 +11,11 @@
 <td class="num"><b>{{ '%.2f'|format(d[key]|sum) if key=='hours' else (d[key]|sum)|money }}</b></td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<div class="card muted">Nothing recorded for {{ year }}.</div>{% endfor %}
+{% if table %}
+<div class="card totals-card" style="overflow-x:auto"><h2 style="margin:0 0 6px">Monthly totals, all clients</h2>
+<table><thead><tr><th></th>{% for m in months %}<th class="num">{{ m }}</th>{% endfor %}<th class="num">Total</th></tr></thead><tbody>
+{% for key, label in [('hours','Hours'),('invoiced','Invoiced'),('paid','Paid'),('expenses','Expenses')] %}<tr><td><b>{{ label }}</b></td>
+{% for v in grand[key] %}<td class="num"><b>{% if v %}{{ '%.2f'|format(v) if key=='hours' else v|money }}{% endif %}</b></td>{% endfor %}
+<td class="num"><b>{{ '%.2f'|format(grand[key]|sum) if key=='hours' else (grand[key]|sum)|money }}</b></td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
 {% endblock %}
