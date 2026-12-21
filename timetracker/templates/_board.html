@@ -3,7 +3,7 @@
 {% for status, label in TASK_STATUSES %}
   <div class="col col-{{ status }}" data-status="{{ status }}">
     <h3>{{ label }} <span class="count">{{ board[status]|length }}</span></h3>
-    {% if status == 'completed' %}<label class="inline showdone"><input type="checkbox" {{ 'checked' if request.args.get('all_done')=='1' }} onchange="const u=new URL(location.href);this.checked?u.searchParams.set('all_done','1'):u.searchParams.delete('all_done');location.href=u">
+    {% if status == 'completed' %}<label class="inline showdone"><input type="checkbox" {{ 'checked' if request.args.get('all_done')=='1' }} data-toggle-param="all_done">
       Show all completed{% if board._hidden_done and request.args.get('all_done')!='1' %} ({{ board._hidden_done }} older hidden){% endif %}</label>{% endif %}
     <div class="cards">
     {% for k in board[status] %}

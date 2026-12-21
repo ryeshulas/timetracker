@@ -158,3 +158,11 @@ document.addEventListener('click', e => {
   const sync = () => document.querySelectorAll('.recur-opt').forEach(el => el.style.display = el.dataset.for === sel.value ? '' : 'none');
   sel.addEventListener('change', sync); sync();
 })();
+// Checkboxes that switch a page option in the address, e.g. "Show all completed"
+document.addEventListener('change', e => {
+  const name = e.target.dataset && e.target.dataset.toggleParam;
+  if(!name) return;
+  const u = new window.URL(window.location.href);
+  if(e.target.checked) u.searchParams.set(name, '1'); else u.searchParams.delete(name);
+  window.location.href = u.toString();
+});
