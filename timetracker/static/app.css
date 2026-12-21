@@ -119,3 +119,4 @@ tfoot td{font-weight:700;background:#fafbfc}
 .kcard .hrs.unb{color:#b45309}
 .kcard .recur{color:#7c3aed;font-weight:700;font-size:15px;cursor:help}
 .showdone{font-size:12px;color:var(--muted);margin:-4px 4px 8px}
+.quickrange{display:flex;gap:4px}.quickrange button{white-space:nowrap}

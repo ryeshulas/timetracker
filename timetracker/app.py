@@ -936,8 +936,16 @@ def create_app():
         due = (today() + timedelta(days=(p["due_days"] if p and p["due_days"] is not None else 14))).isoformat()
         return render_template("invoice_new.html", projects=projects, pid=pid, p=p, entries=entries, expenses=expenses,
                                tasks=tasks, f=f, today=today().isoformat(), due=due,
-                               rounding=settings().get("rounding_minutes") or "0",
+                               rounding=settings().get("rounding_minutes") or "0", quick=_quick_ranges(),
                                number=invoicing.next_invoice_number(pid) if pid else "")
+
+    def _quick_ranges():
+        t = today()
+        this_start, this_end = month_bounds(t.year, t.month)
+        prev = this_start - timedelta(days=1)
+        last_start, last_end = month_bounds(prev.year, prev.month)
+        return [("Last month", last_start.isoformat(), last_end.isoformat(), last_start.strftime("%B")),
+                ("This month", this_start.isoformat(), this_end.isoformat(), this_start.strftime("%B"))]
 
     def _invoice_bundle(iid):
         inv = get_or_404("SELECT * FROM invoices WHERE id = ?", iid)

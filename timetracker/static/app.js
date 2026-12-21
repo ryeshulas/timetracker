@@ -201,3 +201,11 @@ document.addEventListener('submit', e => {
   }
   f.addEventListener('change', calc); f.addEventListener('input', calc); calc();
 })();
+// New invoice: "Last month" / "This month" fill both dates and show the entries
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-range-from]'); if(!b) return;
+  const f = b.closest('form');
+  f.querySelector('[name=date_from]').value = b.dataset.rangeFrom;
+  f.querySelector('[name=date_to]').value = b.dataset.rangeTo;
+  f.submit();
+});
