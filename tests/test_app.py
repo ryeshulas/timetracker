@@ -613,3 +613,17 @@ def test_send_test_copy_to_me(client, monkeypatch):
     assert r.status_code == 200 and "Test copy sent" in r.data.decode()
     msg = FakeSMTP.sent[-1][0]
     assert msg["Subject"] == "[Test] Edited" and "Custom" in msg.get_body(("plain",)).get_content()
+
+
+def test_dashboard_shows_sent_unpaid_invoices(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04",
+                                       "due_date": "2026-12-18"})
+    page = client.get("/").data.decode()
+    assert "Invoiced, not paid yet" not in page  # still only created, not sent
+    client.post("/invoices/1/status", data={"status": "sent"})
+    page = client.get("/").data.decode()
+    assert "Invoiced, not paid yet" in page and "November &#39;26" in page and "#010" in page and "$300.00" in page
+    client.post("/invoices/1/status", data={"status": "paid"})
+    assert "Invoiced, not paid yet" not in client.get("/").data.decode()

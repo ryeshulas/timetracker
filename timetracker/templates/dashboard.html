@@ -27,6 +27,14 @@
     {% else %}<tr><td class="muted">All time is billed.</td></tr>{% endfor %}
     {% if s.expenses %}<tr><td>Unbilled expenses</td><td></td><td class="num">{{ s.expenses|money }}</td></tr>{% endif %}
     </tbody></table>
+    {% if s.unpaid %}<div class="muted" style="font-size:12px;margin-top:8px;font-weight:600">Invoiced, not paid yet</div>
+    <table class="unpaid"><tbody>
+    {% for u in s.unpaid %}<tr><td><a href="/invoices/{{ u.id }}" title="Open invoice #{{ u.number }}">{{ u.label }}</a>
+      <span class="monthlinks"><a href="/invoices/{{ u.id }}">#{{ u.number }}</a></span>
+      {% if u.overdue %}<span class="badge cancelled" title="Was due {{ u.due|longdate }}">overdue</span>{% else %}<span class="badge sent" title="Due {{ u.due|longdate }}">due {{ u.due|shortdate }}</span>{% endif %}</td>
+      <td class="num">{{ '%.2f'|format(u.hrs) }} h</td><td class="num">{{ u.total|money }}</td></tr>{% endfor %}
+    {% if s.unpaid|length > 1 %}<tr><td><b>Total owed</b></td><td></td><td class="num"><b>{{ s.unpaid|sum(attribute='total')|money }}</b></td></tr>{% endif %}
+    </tbody></table>{% endif %}
     {% if s.p.next_billing_date and s.p.billing_cycle != 'adhoc' %}<div class="muted" style="font-size:12px;margin-top:6px">Next invoice {{ s.p.next_billing_date|longdate }}</div>{% endif %}
   </div>
 {% endfor %}

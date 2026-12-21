@@ -238,6 +238,18 @@ def create_app():
         return back(url_for("dashboard"))
 
     # ------------------------------------------------------------- dashboard
+    def _unpaid_invoices(pid):
+        """Sent invoices that aren't paid yet, oldest first, labelled by the month they cover."""
+        out = []
+        for i in q("""SELECT i.*, (SELECT MIN(entry_date) FROM time_entries e WHERE e.invoice_id = i.id) AS first_day,
+                             (SELECT SUM(qty) FROM invoice_lines l WHERE l.invoice_id = i.id AND l.kind = 'time') AS hrs
+                      FROM invoices i WHERE i.project_id = ? AND i.status = 'sent' ORDER BY i.invoice_date, i.id""", (pid,)):
+            d = parse_date(i["first_day"] or i["invoice_date"])
+            out.append({"id": i["id"], "number": i["number"], "label": d.strftime("%B '%y") if d else "",
+                        "hrs": i["hrs"] or 0, "total": invoicing.totals(i["id"])["total"],
+                        "overdue": bool(i["due_date"] and i["due_date"] < today().isoformat()), "due": i["due_date"]})
+        return out
+
     @app.route("/")
     def dashboard():
         projects = project_list(open_only=True)
@@ -252,7 +264,8 @@ def create_app():
             summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B '%y"),
                                                     last=month_bounds(int(m["ym"][:4]), int(m["ym"][5:]))[1].isoformat())
                                                for m in months],
-                            "total": sum(m["secs"] for m in months), "expenses": exp})
+                            "total": sum(m["secs"] for m in months), "expenses": exp,
+                            "unpaid": _unpaid_invoices(p["id"])})
         view = request.args.get("view", "board")
         pid = request.args.get("project", type=int) or (projects[0]["id"] if projects else None)
         state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
@@ -262,7 +275,7 @@ def create_app():
         if view == "entries":
             sql, args = _entry_sql({"project_id": pid, "state": state})
             entries = q(sql, args)
-        summary = [s for s in summary if s["p"]["status"] == "open" or s["total"] or s["expenses"]]
+        summary = [s for s in summary if s["p"]["status"] == "open" or s["total"] or s["expenses"] or s["unpaid"]]
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
                                state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
