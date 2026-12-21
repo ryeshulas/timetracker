@@ -1,0 +1,52 @@
+{% extends "base.html" %}{% block body %}
+<h1>Dashboard</h1>
+{% if not summary %}
+<div class="card"><p>No open projects yet. <a href="/clients/new">Add a client</a>, then <a href="/projects/new">create a project</a>.</p>
+{% if not me.my_name %}<p>Also add your name and address in <a href="/settings">Settings</a> so they appear on invoices.</p>{% endif %}</div>
+{% endif %}
+{% if review or overdue %}
+<div class="grid" style="margin-bottom:4px">
+  {% if review %}<div class="card" style="border-color:#e6c27a"><b>Invoices waiting for your review</b>
+    {% for i in review %}<div style="margin-top:6px"><a href="/invoices/{{ i.id }}">#{{ i.number }}</a> · {{ i.client_name or '' }} · {{ i.invoice_date|shortdate }} · {{ inv_total(i.id)|money }}{% if i.auto_generated %} <span class="muted">auto</span>{% endif %}</div>{% endfor %}
+    <div class="muted" style="font-size:12px;margin-top:6px">Open one, check it, then mark it Sent.</div></div>{% endif %}
+  {% if overdue %}<div class="card" style="border-color:#f1c3bd"><b>Overdue invoices</b>
+    {% for i in overdue %}<div style="margin-top:6px"><a href="/invoices/{{ i.id }}">#{{ i.number }}</a> · {{ i.client_name or '' }} · due {{ i.due_date|shortdate }} · {{ inv_total(i.id)|money }}</div>{% endfor %}</div>{% endif %}
+</div>
+{% endif %}
+<div class="grid">
+{% for s in summary %}
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;gap:8px">
+      <div><a href="/projects/{{ s.p.id }}"><b>{{ s.p.name }}</b></a>{% if s.p.is_test %} <span class="badge test">test</span>{% endif %}
+      <div class="muted">{{ s.p.client_name or 'No client' }} · {{ s.p.hourly_rate|money }}/hr</div></div>
+      <div class="right"><div class="stat">{{ s.total|hm }}</div><div class="muted" style="font-size:12px">unbilled hours</div></div>
+    </div>
+    <table style="margin-top:8px"><tbody>
+    {% for m in s.months %}<tr><td>{{ m.label }}</td><td class="num">{{ m.secs|hm }}</td><td class="num">{{ (m.secs/3600*(s.p.hourly_rate or 0))|money }}</td></tr>
+    {% else %}<tr><td class="muted">All time is billed.</td></tr>{% endfor %}
+    {% if s.expenses %}<tr><td>Unbilled expenses</td><td></td><td class="num">{{ s.expenses|money }}</td></tr>{% endif %}
+    </tbody></table>
+    {% if s.p.next_billing_date and s.p.billing_cycle != 'adhoc' %}<div class="muted" style="font-size:12px;margin-top:6px">Next invoice {{ s.p.next_billing_date|longdate }}</div>{% endif %}
+  </div>
+{% endfor %}
+</div>
+
+{% if projects %}
+<div class="card noprint">
+  <form class="row" method="get">
+    <div class="field" style="flex:0 0 220px"><label>Show</label>
+      <select name="view" onchange="this.form.submit()">
+        <option value="board" {{ 'selected' if view=='board' }}>Kanban board</option>
+        <option value="entries" {{ 'selected' if view=='entries' }}>Time entries</option>
+        <option value="none" {{ 'selected' if view=='none' }}>Nothing</option>
+      </select></div>
+    <div class="field" style="flex:0 0 260px"><label>Project</label>
+      <select name="project" onchange="this.form.submit()">{% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if p.id==pid }}>{{ p.name }}</option>{% endfor %}</select></div>
+    {% if view=='entries' %}<div class="field" style="flex:0 0 180px"><label>Billing status</label>
+      <select name="state" onchange="this.form.submit()">{% for v,l in [('all','All'),('unbilled','Not billed'),('billed','Billed'),('paid','Paid')] %}<option value="{{ v }}" {{ 'selected' if state==v }}>{{ l }}</option>{% endfor %}</select></div>{% endif %}
+  </form>
+</div>
+{% if view=='board' and board %}{% include "_board.html" %}{% endif %}
+{% if view=='entries' %}{% set rows = entries %}{% include "_entries_table.html" %}{% endif %}
+{% endif %}
+{% endblock %}

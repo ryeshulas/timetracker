@@ -1,0 +1,11 @@
+<div class="grid">
+  <div><label>Client number</label><input name="number" value="{{ c.number if c else suggested_number }}"></div>
+  <div><label>Client name *</label><input name="name" required value="{{ c.name if c else '' }}"></div>
+  <div><label>Invoice day of month (when invoices are created)</label><input type="number" min="1" max="31" name="invoice_day" value="{{ c.invoice_day if c and c.invoice_day else '' }}" placeholder="e.g. 4"></div>
+  <div><label>Invoice due after (days)</label><input type="number" min="0" name="due_days" value="{{ c.due_days if c else 14 }}"></div>
+</div>
+<div class="row" style="margin-top:10px">
+  <div class="field"><label>Address</label><textarea name="address" rows="3">{{ c.address if c and c.address else '' }}</textarea></div>
+  <div class="field"><label>Payment terms / instructions printed on invoices</label><textarea name="payment_terms" rows="3" placeholder="e.g. Due within 14 days. Pay by check or Zelle to ...">{{ c.payment_terms if c and c.payment_terms else '' }}</textarea></div>
+  <div class="field"><label>Client notes</label><textarea name="notes" rows="3">{{ c.notes if c and c.notes else '' }}</textarea></div>
+</div>

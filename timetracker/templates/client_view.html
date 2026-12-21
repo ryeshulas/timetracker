@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block body %}
+<h1>{{ c.name }} <span class="muted" style="font-size:15px">{{ c.number or '' }}</span></h1>
+<form method="post" class="card">{% include "_client_fields.html" %}<p><button class="primary">Save client</button></p></form>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Contacts</h2><a class="btn" href="/clients/{{ c.id }}/contacts/new">+ Add contact</a></div>
+  <table style="margin-top:10px"><thead><tr><th>Name</th><th>Title</th><th>Phones</th><th>Emails</th><th>Gets invoices</th><th></th></tr></thead><tbody>
+  {% for x in contacts %}<tr>
+    <td><b>{{ x.c.name }}</b>{% if x.c.address %}<div class="muted" style="white-space:pre-line">{{ x.c.address }}</div>{% endif %}</td>
+    <td>{{ x.c.title or '' }}</td>
+    <td>{% for ph in x.phones %}{{ ph.number }} <span class="muted">({{ ph.type }})</span><br>{% endfor %}</td>
+    <td>{% for em in x.emails %}{{ em.email }}{% if em.is_primary %} <span class="badge">primary</span>{% endif %}<br>{% endfor %}</td>
+    <td>{% if x.c.receive_invoices %}Yes, to {{ x.c.invoice_email }}{% else %}<span class="muted">No</span>{% endif %}</td>
+    <td><a class="btn sm" href="/contacts/{{ x.c.id }}">Edit</a></td></tr>
+    {% if x.c.notes %}<tr><td colspan="6" class="muted" style="border-top:none;padding-top:0">Notes: {{ x.c.notes }}</td></tr>{% endif %}
+  {% else %}<tr><td colspan="6" class="muted">No contacts yet.</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+
+<div class="card"><h2 style="margin-top:0">Projects</h2>
+{% for p in projects %}<div><a href="/projects/{{ p.id }}">{{ p.name }}</a> <span class="badge {{ p.status }}">{{ p.status }}</span>{% if p.is_test %} <span class="badge test">test</span>{% endif %}</div>
+{% else %}<p class="muted">No projects. <a href="/projects/new?client_id={{ c.id }}">Create one</a></p>{% endfor %}</div>
+
+<form method="post" action="/clients/{{ c.id }}/delete" data-confirm="Click again to delete"><button class="danger">Delete client</button></form>
+{% endblock %}

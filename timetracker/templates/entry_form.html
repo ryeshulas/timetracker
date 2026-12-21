@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block body %}
+<div class="muted"><a href="/projects/{{ e.project_id }}">{{ e.project_name }}</a> › <a href="/tasks/{{ e.task_id }}">{{ e.task_name }}</a> ›</div>
+<h1>Edit time entry</h1>
+{% if state %}<div class="flash err">This entry is on invoice <a href="/invoices/{{ e.invoice_id }}">#{{ e.invoice_number }}</a> ({{ e.invoice_status }}). Changing it here won't change the invoice's hours; edit the invoice line too.</div>{% endif %}
+{% set backurl = request.args.get('back') or ('/tasks/%d'|format(e.task_id)) %}
+<form method="post" class="card" style="max-width:720px">
+  <input type="hidden" name="back" value="{{ backurl }}">
+  <div class="grid">
+    <div><label>Task</label><select name="task_id">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id==e.task_id }}>{{ k.name }}</option>{% endfor %}</select></div>
+    <div><label>Date</label><input type="date" name="entry_date" value="{{ e.entry_date }}"></div>
+    <div><label>Start time</label><input type="time" name="start_time" value="{{ e.start_time or '' }}"></div>
+    <div><label>End time</label><input type="time" name="end_time" value="{{ e.end_time or '' }}"></div>
+    <div><label>Total time (h:mm)</label><input name="total" value="{{ e.seconds|hm }}"><div class="muted" style="font-size:12px">Clear this to recalculate from start/end.</div></div>
+  </div>
+  <label style="margin-top:8px">Notes</label><input name="notes" value="{{ e.notes or '' }}">
+  {% if e.invoice_status in ('sent','paid') %}<p><label class="inline"><input type="checkbox" name="confirm_locked" value="1"> I know this entry is on a {{ e.invoice_status }} invoice; change it anyway</label></p>{% endif %}
+  <p><button class="primary">Save</button> <a href="{{ backurl }}">Cancel</a></p>
+</form>
+<form method="post" class="card" style="max-width:720px"><input type="hidden" name="back" value="{{ backurl }}">
+  {% if e.invoice_status in ('sent','paid') %}<input type="hidden" name="confirm_locked" value="1">{% endif %}
+  <b>Quick adjust</b> <span class="muted">(currently {{ e.seconds|hm }})</span>
+  {% for m in [-60,-30,-15,15,30,60] %}<button class="sm" name="adjust" value="{{ m }}">{{ '+' if m>0 }}{{ m }} min</button>{% endfor %}
+</form>
+<form method="post" data-confirm="Click again to delete"><input type="hidden" name="back" value="{{ backurl }}"><input type="hidden" name="delete" value="1"><button class="danger">Delete entry</button></form>
+{% endblock %}

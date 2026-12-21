@@ -1,0 +1,217 @@
+"""SQLite storage. All data lives in one file (see data_path())."""
+import os
+import sqlite3
+from pathlib import Path
+
+from flask import g
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+    id INTEGER PRIMARY KEY,
+    number TEXT,
+    name TEXT NOT NULL,
+    address TEXT,
+    invoice_day INTEGER,          -- day of month invoices are created (1-31)
+    due_days INTEGER DEFAULT 14,  -- days between invoice date and due date
+    payment_terms TEXT,           -- terms / payment instructions printed on this client's invoices
+    notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS contacts (
+    id INTEGER PRIMARY KEY,
+    client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    title TEXT,
+    address TEXT,
+    receive_invoices INTEGER DEFAULT 0,
+    invoice_email TEXT,
+    notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS contact_phones (
+    id INTEGER PRIMARY KEY,
+    contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    number TEXT NOT NULL,
+    type TEXT DEFAULT 'business'  -- business, mobile, home, other
+);
+
+CREATE TABLE IF NOT EXISTS contact_emails (
+    id INTEGER PRIMARY KEY,
+    contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    is_primary INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY,
+    client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    start_date TEXT,
+    end_date TEXT,
+    billing_cycle TEXT DEFAULT 'monthly',  -- hourly, monthly, yearly, adhoc
+    next_billing_date TEXT,                -- when the next automatic invoice is created
+    hourly_rate REAL DEFAULT 0,
+    fixed_fee REAL,                        -- optional flat fee per monthly/yearly cycle
+    start_invoice_number INTEGER DEFAULT 1,
+    status TEXT DEFAULT 'open',            -- open, closed
+    is_test INTEGER DEFAULT 0,
+    notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT,
+    start_date TEXT,
+    end_date TEXT,
+    status TEXT DEFAULT 'planned',  -- planned, in_progress, completed
+    billable INTEGER DEFAULT 1,
+    position INTEGER DEFAULT 0,
+    notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    number TEXT NOT NULL,
+    invoice_date TEXT NOT NULL,
+    due_date TEXT,
+    status TEXT DEFAULT 'created',  -- created, sent, paid, cancelled
+    auto_generated INTEGER DEFAULT 0,
+    period_label TEXT,              -- e.g. "Services for November 2026"
+    terms TEXT,                     -- payment terms copied from the client when created
+    paid_date TEXT,
+    paid_amount REAL,
+    payment_method TEXT,
+    notes TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS invoice_lines (
+    id INTEGER PRIMARY KEY,
+    invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    kind TEXT DEFAULT 'time',  -- time, expense, other
+    description TEXT,
+    qty REAL,                  -- hours for time lines; blank = 1 (flat fee)
+    unit_price REAL DEFAULT 0,
+    task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    expense_id INTEGER,
+    position INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS time_entries (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    entry_date TEXT NOT NULL,    -- YYYY-MM-DD
+    start_time TEXT,             -- HH:MM
+    end_time TEXT,               -- HH:MM
+    seconds INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL,
+    invoice_line_id INTEGER REFERENCES invoice_lines(id) ON DELETE SET NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    expense_date TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    amount REAL NOT NULL DEFAULT 0,
+    receipt_file TEXT,
+    invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS timers (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+    started_at TEXT NOT NULL,     -- first start (local ISO datetime)
+    run_started_at TEXT,          -- set while running, NULL while paused
+    accumulated_seconds INTEGER DEFAULT 0,
+    adjust_seconds INTEGER DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS ix_entries_task ON time_entries(task_id);
+CREATE INDEX IF NOT EXISTS ix_entries_date ON time_entries(entry_date);
+CREATE INDEX IF NOT EXISTS ix_entries_invoice ON time_entries(invoice_id);
+"""
+
+DEFAULT_SETTINGS = {
+    "my_name": "",
+    "my_address1": "",
+    "my_address2": "",
+    "my_phone": "",
+    "my_email": "",
+    "invoice_footer": "Thank you for your business!",
+    "invoice_number_width": "3",
+    "rounding_minutes": "15",  # round each task's invoiced hours up to this many minutes (0 = exact)
+}
+
+
+def data_path() -> Path:
+    env = os.environ.get("TIMETRACKER_DB")
+    if env:
+        return Path(env).expanduser()
+    return Path.home() / "TimeTracker" / "timetracker.db"
+
+
+def data_dir() -> Path:
+    return data_path().parent
+
+
+def connect(path=None):
+    path = Path(path or data_path())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, detect_types=0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db(path=None):
+    conn = connect(path)
+    conn.executescript(SCHEMA)
+    for k, v in DEFAULT_SETTINGS.items():
+        conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
+    conn.commit()
+    conn.close()
+
+
+def get_db():
+    if "db" not in g:
+        g.db = connect()
+    return g.db
+
+
+def close_db(_exc=None):
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def q(sql, args=(), one=False):
+    cur = get_db().execute(sql, args)
+    rows = cur.fetchall()
+    return (rows[0] if rows else None) if one else rows
+
+
+def ex(sql, args=()):
+    db = get_db()
+    cur = db.execute(sql, args)
+    db.commit()
+    return cur.lastrowid
+
+
+def settings():
+    return {r["key"]: r["value"] for r in q("SELECT key, value FROM settings")}

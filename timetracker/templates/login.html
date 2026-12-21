@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:380px;margin:60px auto">
+  <h1>⏱ Time Tracker</h1>
+  {% if setup %}<p>Welcome. Choose a password to protect your data. You'll use it to sign in.</p>{% endif %}
+  <form method="post">
+    <label>Password</label><input type="password" name="password" autofocus required>
+    {% if setup %}<label style="margin-top:8px">Confirm password</label><input type="password" name="confirm" required>{% endif %}
+    <p><button class="primary">{{ 'Set password' if setup else 'Sign in' }}</button></p>
+  </form>
+</div>{% endblock %}

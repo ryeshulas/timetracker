@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block body %}
+<h1>Settings</h1>
+<form method="post" class="card">
+  <h2 style="margin-top:0">Your details (shown on invoices)</h2>
+  <div class="grid">
+    <div><label>Your name</label><input name="my_name" value="{{ s.my_name or '' }}"></div>
+    <div><label>Street address</label><input name="my_address1" value="{{ s.my_address1 or '' }}"></div>
+    <div><label>City, state, ZIP</label><input name="my_address2" value="{{ s.my_address2 or '' }}"></div>
+    <div><label>Phone</label><input name="my_phone" value="{{ s.my_phone or '' }}"></div>
+    <div><label>Email (optional)</label><input name="my_email" value="{{ s.my_email or '' }}"></div>
+  </div>
+  <h2>Invoices</h2>
+  <div class="grid">
+    <div><label>Footer text</label><input name="invoice_footer" value="{{ s.invoice_footer or '' }}"></div>
+    <div><label>Invoice number digits (3 gives 009)</label><input type="number" min="1" max="8" name="invoice_number_width" value="{{ s.invoice_number_width or 3 }}"></div>
+    <div><label>Round each task's hours up to (minutes, 0 = exact)</label>
+      <select name="rounding_minutes">{% for m in ['0','6','15','30'] %}<option value="{{ m }}" {{ 'selected' if (s.rounding_minutes or '0')==m }}>{{ 'Exact' if m=='0' else m+' minutes' }}</option>{% endfor %}</select></div>
+  </div>
+  <h2>Sign-in</h2>
+  <div class="grid"><div><label>New password (leave blank to keep)</label><input type="password" name="new_password" autocomplete="new-password"></div></div>
+  <p><button class="primary">Save settings</button></p>
+</form>
+<div class="card"><h2 style="margin-top:0">Backup</h2>
+<p>All your data is in one database file. The app also saves a backup copy each day and keeps the last 30 in the <code>backups</code> folder next to it.</p>
+<p><a class="btn" href="/backup">Download a backup copy</a> <a class="btn" href="/export/all.xlsx">Export all data to Excel</a></p></div>
+{% endblock %}

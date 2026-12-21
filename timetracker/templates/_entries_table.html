@@ -1,0 +1,19 @@
+{# expects: rows, billing_state fn optional #}
+<table>
+<thead><tr><th>Client</th><th>Project</th><th>Task</th><th>Date</th><th>Start</th><th>End</th><th class="num">Total</th><th>Billing</th><th>Invoice</th><th></th></tr></thead>
+<tbody>
+{% for r in rows %}
+{% set st = '' if not r.invoice_id else ('paid' if r.invoice_status=='paid' else 'billed') %}
+<tr>
+  <td>{{ r.client_name or '' }}</td>
+  <td><a href="/projects/{{ r.project_id }}">{{ r.project_name }}</a>{% if r.is_test %} <span class="badge test">test</span>{% endif %}</td>
+  <td><a href="/tasks/{{ r.task_id }}">{{ r.task_name }}</a></td>
+  <td>{{ r.entry_date|shortdate }}</td><td>{{ r.start_time or '' }}</td><td>{{ r.end_time or '' }}</td>
+  <td class="num">{{ r.seconds|hm }}</td>
+  <td>{% if st %}<span class="badge {{ st }}">{{ st }}</span>{% endif %}</td>
+  <td>{% if r.invoice_id %}<a href="/invoices/{{ r.invoice_id }}">#{{ r.invoice_number }}</a> <span class="muted">{{ r.invoice_status }}</span>{% endif %}</td>
+  <td><a class="btn sm" href="/entries/{{ r.id }}?back={{ request.full_path|urlencode }}">Edit</a></td>
+</tr>
+{% else %}<tr><td colspan="10" class="muted">No time entries match.</td></tr>{% endfor %}
+</tbody>
+</table>

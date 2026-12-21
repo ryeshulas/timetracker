@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block body %}
+<div class="row noprint" style="justify-content:space-between;align-items:center">
+  <h1>Invoice {{ inv.number }} <span class="badge {{ inv.status }}">{{ inv.status }}</span>{% if inv.auto_generated %} <span class="muted" style="font-size:13px">created automatically</span>{% endif %}</h1>
+  <div>
+    <a class="btn" href="/invoices/{{ inv.id }}/print" target="_blank">Print</a>
+    <a class="btn" href="/invoices/{{ inv.id }}/pdf">PDF</a>
+    <a class="btn" href="/invoices/{{ inv.id }}/xlsx">Excel</a>
+    {% if not edit %}<a class="btn primary" href="?edit=1">Edit</a>{% endif %}
+  </div>
+</div>
+<div class="card noprint row" style="align-items:center">
+  <form method="post" action="/invoices/{{ inv.id }}/status" class="row" style="margin:0;align-items:center">
+    <span>Status:</span>{% for s in INVOICE_STATUSES %}<button name="status" value="{{ s }}" class="sm {{ 'primary' if inv.status==s }}">{{ s|capitalize }}</button>{% endfor %}
+  </form>
+  <span class="spacer" style="flex:1"></span>
+  {% if mailto %}<a class="btn" href="{{ mailto }}" title="Opens an email to {% for r in recipients %}{{ r.name }}{{ ', ' if not loop.last }}{% endfor %}. Download the PDF and attach it.">✉ Email draft</a>
+  {% else %}<span class="muted" style="font-size:12px">No contacts are set to receive invoices.</span>{% endif %}
+</div>
+{% if inv.status == 'paid' %}<div class="card noprint">Paid {{ inv.paid_date|longdate }}{% if inv.paid_amount is not none %}: {{ inv.paid_amount|money }}{% endif %}{% if inv.payment_method %} by {{ inv.payment_method }}{% endif %}{% if inv.paid_amount is not none and inv.paid_amount < t.total %} <span class="badge cancelled">short {{ (t.total - inv.paid_amount)|money }}</span>{% endif %}</div>{% endif %}
+<form method="post" action="/invoices/{{ inv.id }}/status" class="card noprint row">
+  <input type="hidden" name="status" value="paid">
+  <b style="align-self:center">Record payment</b>
+  <div style="width:160px"><label>Date</label><input type="date" name="paid_date" value="{{ inv.paid_date or today }}"></div>
+  <div style="width:130px"><label>Amount</label><input type="number" step="0.01" name="paid_amount" value="{{ inv.paid_amount if inv.paid_amount is not none else t.total }}"></div>
+  <div style="width:160px"><label>Method</label><input name="payment_method" list="methods" value="{{ inv.payment_method or '' }}"><datalist id="methods"><option>Check</option><option>ACH</option><option>Zelle</option><option>Wire</option><option>Card</option></datalist></div>
+  <button class="primary">Mark paid</button>
+</form>
+
+{% if edit %}
+<form method="post" action="/invoices/{{ inv.id }}/edit" class="card">
+  <div class="row">
+    <div style="width:140px"><label>Invoice #</label><input name="number" value="{{ inv.number }}"></div>
+    <div style="width:170px"><label>Date</label><input type="date" name="invoice_date" value="{{ inv.invoice_date }}"></div>
+    <div style="width:170px"><label>Due date</label><input type="date" name="due_date" value="{{ inv.due_date or '' }}"></div>
+    <div class="field"><label>Billing period line</label><input name="period_label" value="{{ inv.period_label or '' }}" placeholder="Services for November 2026"></div>
+  </div>
+  <table style="margin-top:12px"><thead><tr><th>Type</th><th>Description</th><th style="width:100px">Qty (hours)</th><th style="width:120px">Unit price</th><th class="num">Amount</th><th>Remove</th></tr></thead>
+  <tbody id="lines">
+  {% for l in t.work + t.expenses %}<tr data-row><td><input type="hidden" name="line_id" value="{{ l.id }}"><input type="hidden" name="line_kind" value="{{ l.kind }}">{{ l.kind }}</td>
+    <td><input name="line_desc" value="{{ l.description }}"></td><td><input name="line_qty" value="{{ l.qty if l.qty is not none else '' }}" placeholder="1"></td>
+    <td><input name="line_price" value="{{ l.unit_price }}"></td><td class="num">{{ line_amount(l)|money }}</td>
+    <td><label class="inline"><input type="checkbox" name="line_remove" value="{{ l.id }}"> remove</label></td></tr>{% endfor %}
+  </tbody></table>
+  <template id="line-tpl"><tr data-row><td><input type="hidden" name="line_id" value=""><select name="line_kind" style="width:auto"><option value="other">line</option><option value="expense">expense</option></select></td>
+    <td><input name="line_desc" placeholder="Description"></td><td><input name="line_qty" placeholder="1"></td><td><input name="line_price" placeholder="0.00"></td><td></td><td><button class="sm" data-remove-row>×</button></td></tr></template>
+  <p><button class="sm" data-add-row="line-tpl" data-target="lines">+ Add line</button></p>
+  <p class="muted" style="font-size:12px">Removing a task line makes that task's time on this invoice unbilled again. A blank quantity counts as 1 (flat amount).</p>
+  <label>Payment terms (from the client)</label><textarea name="terms" rows="2">{{ inv.terms or '' }}</textarea>
+  <label>Notes printed on the invoice</label><textarea name="notes" rows="3">{{ inv.notes or '' }}</textarea>
+  <p><button class="primary">Save invoice</button> <a href="/invoices/{{ inv.id }}">Cancel</a></p>
+</form>
+{% endif %}
+
+{% include "_invoice_sheet.html" %}
+
+{% if entries %}
+<div class="card noprint" style="margin-top:16px"><h2 style="margin-top:0">Time entries on this invoice</h2>
+<table><thead><tr><th>Task</th><th>Date</th><th>Start</th><th>End</th><th class="num">Time</th></tr></thead><tbody>
+{% for e in entries %}<tr><td>{{ e.task_name }}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>{% endfor %}
+</tbody><tfoot><tr><td colspan="4">Total</td><td class="num">{{ entries|sum(attribute='seconds')|hm }}</td></tr></tfoot></table></div>
+{% endif %}
+<form method="post" action="/invoices/{{ inv.id }}/delete" class="noprint" data-confirm="Click again to delete invoice" style="margin-top:12px"><button class="danger">Delete invoice</button></form>
+{% endblock %}

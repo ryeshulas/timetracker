@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% block body %}
+<h1>New invoice</h1>
+{% if not projects %}<div class="card">Create a project first.</div>{% else %}
+<form method="get" class="card">
+  <b>1. Choose what to bill</b>
+  <div class="row" style="margin-top:6px">
+    <div class="field"><label>Project</label><select name="project_id" onchange="this.form.submit()">{% for x in projects %}<option value="{{ x.id }}" {{ 'selected' if x.id==pid }}>{{ x.name }}{{ ' (' + x.client_name + ')' if x.client_name }}</option>{% endfor %}</select></div>
+    <div style="width:160px"><label>From date</label><input type="date" name="date_from" value="{{ f.date_from or '' }}"></div>
+    <div style="width:160px"><label>To date</label><input type="date" name="date_to" value="{{ f.date_to or '' }}"></div>
+    <div class="field"><label>Tasks (none selected = all)</label><select name="task_id" multiple size="3">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id in f.task_ids }}>{{ k.name }}</option>{% endfor %}</select></div>
+    <button>Show unbilled time</button>
+  </div>
+</form>
+
+<form method="post" class="card">
+  <input type="hidden" name="project_id" value="{{ pid }}"><input type="hidden" name="create" value="1">
+  <b>2. Pick entries</b> <span class="muted">— unbilled time for {{ p.name }}{% if p.client_name %} ({{ p.client_name }}){% endif %} at {{ p.hourly_rate|money }}/hr</span>
+  <table style="margin-top:8px"><thead><tr><th><input type="checkbox" data-check-all="entry_id" checked></th><th>Task</th><th>Date</th><th>Start</th><th>End</th><th class="num">Time</th></tr></thead><tbody>
+  {% for e in entries %}<tr><td><input type="checkbox" name="entry_id" value="{{ e.id }}" checked></td><td>{{ e.task_name }}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">No unbilled time matches.</td></tr>{% endfor %}
+  </tbody>{% if entries %}<tfoot><tr><td colspan="5">Total</td><td class="num">{{ entries|sum(attribute='seconds')|hm }}</td></tr></tfoot>{% endif %}</table>
+  {% if expenses %}
+  <table style="margin-top:12px"><thead><tr><th><input type="checkbox" data-check-all="expense_id" checked></th><th>Expense</th><th>Date</th><th class="num">Amount</th></tr></thead><tbody>
+  {% for x in expenses %}<tr><td><input type="checkbox" name="expense_id" value="{{ x.id }}" checked></td><td>{{ x.name }}{% if x.description %} <span class="muted">— {{ x.description }}</span>{% endif %}</td><td>{{ x.expense_date|shortdate }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+  <div class="row" style="margin-top:10px">
+    <label class="inline"><input type="checkbox" name="include_fee" {{ 'checked' if p.fixed_fee }}> Add a flat fee line</label>
+    <div style="width:240px"><input name="fee_label" placeholder="Description" value="{{ 'Monthly fee' if p.billing_cycle=='monthly' else ('Annual fee' if p.billing_cycle=='yearly' else 'Fee') }}"></div>
+    <div style="width:120px"><input type="number" step="0.01" name="fixed_fee" value="{{ p.fixed_fee or '' }}" placeholder="Amount"></div>
+  </div>
+  <p><b>3. Invoice details</b></p>
+  <div class="row">
+    <div style="width:140px"><label>Invoice #</label><input name="number" value="{{ number }}"></div>
+    <div style="width:170px"><label>Invoice date</label><input type="date" name="invoice_date" value="{{ today }}"></div>
+    <div style="width:170px"><label>Due date</label><input type="date" name="due_date" value="{{ due }}"></div>
+    <button class="primary">Create invoice</button>
+  </div>
+  <p class="muted" style="font-size:12px">Each task becomes one line with its hours added up, priced at the project rate. You can edit lines after creating it.</p>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% block body %}
+<h1>{{ 'Edit contact' if t else 'New contact' }} <span class="muted" style="font-size:15px">for {{ client.name }}</span></h1>
+<form method="post" class="card">
+  <div class="grid">
+    <div><label>Name *</label><input name="name" required value="{{ t.name if t else '' }}"></div>
+    <div><label>Title</label><input name="title" value="{{ t.title if t and t.title else '' }}"></div>
+  </div>
+  <div style="margin-top:10px"><label>Address</label><textarea name="address" rows="2">{{ t.address if t and t.address else '' }}</textarea></div>
+
+  <h2>Phone numbers</h2>
+  <div id="phones">
+  {% for ph in (phones or [None]) %}
+    <div class="row" data-row style="margin-bottom:6px">
+      <div class="field"><input name="phone" value="{{ ph.number if ph else '' }}" placeholder="(555) 555-1234"></div>
+      <div style="width:140px"><select name="phone_type">{% for pt in PHONE_TYPES %}<option {{ 'selected' if ph and ph.type==pt }}>{{ pt }}</option>{% endfor %}</select></div>
+      <button class="sm" data-remove-row>Remove</button>
+    </div>
+  {% endfor %}
+  </div>
+  <template id="phone-tpl"><div class="row" data-row style="margin-bottom:6px">
+      <div class="field"><input name="phone" placeholder="(555) 555-1234"></div>
+      <div style="width:140px"><select name="phone_type">{% for pt in PHONE_TYPES %}<option>{{ pt }}</option>{% endfor %}</select></div>
+      <button class="sm" data-remove-row>Remove</button></div></template>
+  <button class="sm" data-add-row="phone-tpl" data-target="phones">+ Add phone</button>
+
+  <h2>Email addresses</h2>
+  <div id="emails">
+  {% for em in (emails or [None]) %}
+    <div class="row" data-row style="margin-bottom:6px">
+      <div class="field"><input type="email" name="email" value="{{ em.email if em else '' }}"></div>
+      <label class="inline"><input type="radio" name="primary_email" value="{{ loop.index0 }}" data-idx {{ 'checked' if (em and em.is_primary) or (not emails and loop.first) }}> Primary</label>
+      <button class="sm" data-remove-row>Remove</button>
+    </div>
+  {% endfor %}
+  </div>
+  <template id="email-tpl"><div class="row" data-row style="margin-bottom:6px">
+      <div class="field"><input type="email" name="email"></div>
+      <label class="inline"><input type="radio" name="primary_email" value="0" data-idx> Primary</label>
+      <button class="sm" data-remove-row>Remove</button></div></template>
+  <button class="sm" data-add-row="email-tpl" data-target="emails">+ Add email</button>
+
+  <h2>Invoices</h2>
+  <label class="inline"><input type="checkbox" name="receive_invoices" {{ 'checked' if t and t.receive_invoices }}> Send this contact a copy of invoices</label>
+  <div style="margin-top:6px;max-width:400px"><label>Send invoices to (blank = primary email)</label><input type="email" name="invoice_email" value="{{ t.invoice_email if t and t.invoice_email else '' }}"></div>
+
+  <div style="margin-top:10px"><label>Contact notes</label><textarea name="notes">{{ t.notes if t and t.notes else '' }}</textarea></div>
+  <p><button class="primary">Save contact</button> <a href="/clients/{{ client.id }}">Cancel</a></p>
+</form>
+{% if t %}<form method="post" action="/contacts/{{ t.id }}/delete" data-confirm="Click again to delete"><button class="danger">Delete contact</button></form>{% endif %}
+{% endblock %}

@@ -1,0 +1,2 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Invoice {{ inv.number }}</title><link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}"></head>
+<body style="background:#fff"><main>{% include "_invoice_sheet.html" %}</main><script>window.addEventListener('load',()=>window.print())</script></body></html>

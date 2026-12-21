@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block body %}
+<div class="row" style="justify-content:space-between"><h1>Year summary {{ year }}</h1>
+<form method="get" class="row"><div style="width:110px"><input type="number" name="year" value="{{ year }}"></div><button>Show</button> <a class="btn" href="?year={{ year }}&format=csv">CSV</a></form></div>
+<p class="muted">Billable hours worked, amounts invoiced (by invoice date), payments received (by paid date) and expenses, by client and month. Test projects and cancelled invoices are left out.</p>
+{% for client, d in table %}
+<div class="card" style="overflow-x:auto"><h2 style="margin-top:0">{{ client }}</h2>
+<table><thead><tr><th></th>{% for m in months %}<th class="num">{{ m }}</th>{% endfor %}<th class="num">Total</th></tr></thead><tbody>
+{% for key, label in [('hours','Hours'),('invoiced','Invoiced'),('paid','Paid'),('expenses','Expenses')] %}<tr><td><b>{{ label }}</b></td>
+{% for v in d[key] %}<td class="num">{% if v %}{{ '%.2f'|format(v) if key=='hours' else v|money }}{% endif %}</td>{% endfor %}
+<td class="num"><b>{{ '%.2f'|format(d[key]|sum) if key=='hours' else (d[key]|sum)|money }}</b></td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<div class="card muted">Nothing recorded for {{ year }}.</div>{% endfor %}
+{% endblock %}

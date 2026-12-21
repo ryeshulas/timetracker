@@ -1,0 +1,32 @@
+<div class="inv-sheet">
+  <div class="head">
+    <div><div class="me">{{ me.my_name }}</div>
+      <div style="font-weight:600;font-size:13px">{% for l in [me.my_address1, me.my_address2] if l %}{{ l }}<br>{% endfor %}{% if me.my_phone %}Phone: {{ me.my_phone }}<br>{% endif %}{% if me.my_email %}{{ me.my_email }}{% endif %}</div></div>
+    <div class="title">INVOICE</div>
+  </div>
+  <div class="head" style="margin-top:26px">
+    <div style="width:46%"><div class="bar">BILL TO</div><div style="padding:4px 6px">{% if client %}{{ client.name }}<div style="white-space:pre-line">{{ client.address or '' }}</div>{% endif %}
+      {% if project %}<div class="muted" style="font-style:italic;margin-top:6px">Project: {{ project.name }}</div>{% endif %}
+      {% if inv.period_label %}<div class="muted" style="font-style:italic">{{ inv.period_label }}</div>{% endif %}</div></div>
+    <table style="width:44%"><tbody>
+      <tr><td><b>INVOICE #</b></td><td class="num"><b>{{ inv.number }}</b></td></tr>
+      <tr><td><b>DATE</b></td><td class="num"><b>{{ inv.invoice_date|longdate }}</b></td></tr>
+      <tr><td><b>Due Date</b></td><td class="num"><b>{{ inv.due_date|longdate }}</b></td></tr>
+      <tr><td><b>Amount Due</b></td><td class="num"><b>{{ t.total|money }}</b></td></tr>
+    </tbody></table>
+  </div>
+  <table style="margin-top:22px"><thead><tr><th>DESCRIPTION</th><th class="num">QTY</th><th class="num">UNIT PRICE</th><th class="num">AMOUNT</th></tr></thead><tbody>
+    {% for l in t.work %}<tr><td>{{ l.description }}</td><td class="num">{{ '%.2f'|format(l.qty) if l.qty is not none }}</td><td class="num">{{ l.unit_price|money }}</td><td class="num">{{ line_amount(l)|money }}</td></tr>{% endfor %}
+  </tbody><tfoot><tr><td colspan="3" class="num">SUBTOTAL</td><td class="num">{{ t.subtotal|money }}</td></tr></tfoot></table>
+  {% if t.expenses %}
+  <table style="margin-top:16px"><thead><tr><th>EXPENSES</th><th class="num">AMOUNT</th></tr></thead><tbody>
+    {% for l in t.expenses %}<tr><td>{{ l.description }}</td><td class="num">{{ line_amount(l)|money }}</td></tr>{% endfor %}
+  </tbody><tfoot><tr><td class="num">EXPENSE SUBTOTAL</td><td class="num">{{ t.expense_subtotal|money }}</td></tr></tfoot></table>
+  {% endif %}
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px">
+    <div style="font-weight:700;color:var(--accent)">{{ me.invoice_footer }}</div>
+    <div class="total" style="padding:6px 14px;min-width:50%;display:flex;justify-content:space-between"><span>TOTAL</span><span>{{ t.total|money }}</span></div>
+  </div>
+  {% if inv.terms %}<p style="white-space:pre-line;margin-top:18px">{{ inv.terms }}</p>{% endif %}
+  {% if inv.notes %}<p style="white-space:pre-line;margin-top:8px">{{ inv.notes }}</p>{% endif %}
+</div>

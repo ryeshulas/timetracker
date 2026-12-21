@@ -1,0 +1,80 @@
+# Time Tracker
+
+A simple, single-user time tracking and invoicing web app for consulting work:
+clients and contacts, projects with Kanban boards, task timers, a filterable time
+listing, expenses with receipts, and invoices (automatic and on demand) that export
+to Excel and PDF in the same layout as the original Excel invoice.
+
+## Run it with Docker
+
+```bash
+docker compose up -d --build
+```
+
+Open `http://<your-server>:8000`. The first visit asks you to choose a password.
+Then go to **Settings** and enter your name, address and phone for the invoice header.
+
+Everything is stored under `./data` next to `docker-compose.yml`:
+
+| Path | What it is |
+|---|---|
+| `data/timetracker.db` | The database (all clients, projects, time, invoices) |
+| `data/backups/` | One automatic copy per day, the last 30 kept |
+| `data/receipts/` | Uploaded expense receipts |
+
+Back up the `data` folder with the rest of your server backups.
+
+### Settings in `docker-compose.yml`
+
+- `TZ` – your time zone. Timers, dates and billing dates use it.
+- `TIMETRACKER_HTTPS` – set to `"1"` once the app is reached over https (through a
+  reverse proxy such as Caddy, Traefik, Nginx Proxy Manager or a Cloudflare tunnel).
+  This marks the login cookie secure. Leave `"0"` for plain http on a home network.
+- `TIMETRACKER_BEHIND_PROXY` – defaults to `1`, which trusts one proxy's
+  `X-Forwarded-*` headers. Set `0` if the container is exposed directly.
+
+If you put it on the internet, put it behind https. The app has a password login,
+slows down repeated wrong passwords, and rejects cross-site form posts, but https
+is what keeps the password private in transit.
+
+### Updating
+
+```bash
+git pull            # or copy the new files over
+docker compose up -d --build
+```
+
+The database is kept in `./data`, so updates don't touch your records.
+
+## How billing works
+
+- **Billing cycle** (per project): *Hourly* and *Monthly* create an invoice every month on
+  the billing date, *Yearly* once a year, *Ad hoc* never automatically. An optional
+  flat fee per cycle adds a fixed line (for retainers).
+- **Billing date**: set on the project, or left blank to use the client's invoice day.
+- **Automatic invoices** cover unbilled work from before the billing date's month
+  (an invoice on December 4 covers November and anything older still unbilled). They are
+  created with status *Created* and listed on the dashboard for review; mark them *Sent*
+  when you send them.
+- **Lines**: one line per task, hours summed for the period. Tasks with the same name are
+  merged into one line. Each task's hours are rounded up to the nearest 15 minutes
+  (change in Settings; time entries always keep exact minutes).
+- **Expenses** are billed at cost in their own section with a subtotal.
+- **Invoice numbers** run in one sequence per client, zero-padded to 3 digits. A project's
+  *starting invoice number* sets where the sequence starts.
+- **Due date** = invoice date + the client's "due after" days. The client's payment terms
+  text is printed at the bottom of each invoice.
+- Cancelling or deleting an invoice returns its time and expenses to unbilled. Removing a
+  task line while editing does the same for that task's time.
+- Entries on a sent or paid invoice need an extra confirmation to edit.
+
+## Running without Docker (for development)
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt pytest
+python run.py          # http://127.0.0.1:5000, data in ~/TimeTracker/
+python -m pytest -q    # tests
+```
+
+Set `TIMETRACKER_DB=/path/to/file.db` to keep the data elsewhere.

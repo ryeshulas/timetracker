@@ -1,0 +1,23 @@
+{# expects: board (dict status -> tasks), pid #}
+<div class="board">
+{% for status, label in TASK_STATUSES %}
+  <div class="col" data-status="{{ status }}">
+    <h3>{{ label }} <span class="count">{{ board[status]|length }}</span></h3>
+    <div class="cards">
+    {% for k in board[status] %}
+      <div class="kcard {{ 'running' if k.timer and k.timer.running }}" draggable="true" data-id="{{ k.id }}">
+        <div class="t"><a href="/tasks/{{ k.id }}">{{ k.name }}</a>{% if not k.billable %} <span class="badge">non-billable</span>{% endif %}</div>
+        <div class="meta">{% if k.description %}{{ k.description|truncate(80) }}<br>{% endif %}
+          Total {{ k.secs|hm }} · unbilled {{ k.unbilled|hm }}{% if k.end_date %} · due {{ k.end_date|shortdate }}{% endif %}</div>
+        <div class="acts">{% with task_id=k.id, tm=k.timer %}{% include "_timer_controls.html" %}{% endwith %}</div>
+      </div>
+    {% endfor %}
+    </div>
+    <form method="post" action="/projects/{{ pid }}/tasks" style="margin-top:6px">
+      <input type="hidden" name="status" value="{{ status }}"><input type="hidden" name="back" value="{{ request.full_path }}">
+      <input name="name" placeholder="+ Add a task" required>
+    </form>
+  </div>
+{% endfor %}
+</div>
+<p class="muted" style="font-size:12px">Drag cards between columns. Starting a timer pauses any other running timer.</p>

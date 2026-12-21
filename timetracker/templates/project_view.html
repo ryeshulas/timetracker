@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% block body %}
+<div class="row" style="justify-content:space-between">
+  <h1>{{ p.name }} {% if p.is_test %}<span class="badge test">test</span>{% endif %} <span class="badge {{ p.status }}">{{ p.status }}</span>
+    <div class="muted" style="font-size:13px;font-weight:400">{% if p.client_id %}<a href="/clients/{{ p.client_id }}">{{ p.client_name }}</a> · {% endif %}{{ CYCLES[p.billing_cycle] }} · {{ p.hourly_rate|money }}/hr{% if p.start_date %} · {{ p.start_date|shortdate }}{% if p.end_date %} – {{ p.end_date|shortdate }}{% endif %}{% endif %}</div></h1>
+  <div><a class="btn" href="/entries?period=all&project_id={{ p.id }}">Time entries</a> <a class="btn primary" href="/invoices/new?project_id={{ p.id }}">New invoice</a></div>
+</div>
+<div class="tabs">{% for k,l in [('board','Board'),('expenses','Expenses'),('invoices','Invoices'),('notes','Notes'),('settings','Settings')] %}<a class="{{ 'on' if tab==k }}" href="?tab={{ k }}">{{ l }}</a>{% endfor %}</div>
+
+{% if tab=='board' %}{% set pid = p.id %}{% include "_board.html" %}
+
+{% elif tab=='expenses' %}
+<form method="post" action="/projects/{{ p.id }}/expenses" class="card row" enctype="multipart/form-data">
+  <div style="width:150px"><label>Date</label><input type="date" name="expense_date" value="{{ today }}"></div>
+  <div class="field"><label>Name *</label><input name="name" required></div>
+  <div class="field" style="flex:2"><label>Description</label><input name="description"></div>
+  <div style="width:120px"><label>Amount *</label><input type="number" step="0.01" name="amount" required></div>
+  <div style="width:220px"><label>Receipt (optional)</label><input type="file" name="receipt" accept=".pdf,image/*"></div>
+  <button class="primary">Add expense</button>
+</form>
+<table><thead><tr><th>Date</th><th>Name</th><th>Description</th><th class="num">Amount</th><th>Receipt</th><th>Invoice</th><th></th></tr></thead><tbody>
+{% for x in expenses %}{% set fid = 'x%d'|format(x.id) %}<tr>
+  <td><input form="{{ fid }}" type="date" name="expense_date" value="{{ x.expense_date }}"></td><td><input form="{{ fid }}" name="name" value="{{ x.name }}"></td>
+  <td><input form="{{ fid }}" name="description" value="{{ x.description or '' }}"></td><td><input form="{{ fid }}" type="number" step="0.01" name="amount" value="{{ x.amount }}" style="text-align:right"></td>
+  <td>{% if x.receipt_file %}<a href="/receipts/{{ x.id }}" target="_blank">View</a><br>{% endif %}<input form="{{ fid }}" type="file" name="receipt" accept=".pdf,image/*" style="width:180px;font-size:11px"></td>
+  <td>{% if x.invoice_id %}<a href="/invoices/{{ x.invoice_id }}">#{{ x.invoice_number }}</a> <span class="badge {{ 'paid' if x.invoice_status=='paid' else 'billed' }}">{{ 'paid' if x.invoice_status=='paid' else 'billed' }}</span>{% else %}<span class="muted">not billed</span>{% endif %}</td>
+  <td style="white-space:nowrap"><form id="{{ fid }}" method="post" action="/expenses/{{ x.id }}" enctype="multipart/form-data"><button class="sm">Save</button> <button class="sm danger" name="delete" value="1">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="7" class="muted">No expenses.</td></tr>{% endfor %}
+</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">{{ expenses|sum(attribute='amount')|money }}</td><td colspan="3"></td></tr></tfoot></table>
+<p class="muted" style="font-size:12px">Expenses are billed at cost on the next invoice, in their own section with a subtotal.</p>
+
+{% elif tab=='invoices' %}
+<table><thead><tr><th>Invoice #</th><th>Date</th><th>Due</th><th>Status</th><th class="num">Amount</th></tr></thead><tbody>
+{% for i in invoices %}<tr><td><a href="/invoices/{{ i.id }}">{{ i.number }}</a>{% if i.auto_generated %} <span class="muted">auto</span>{% endif %}</td><td>{{ i.invoice_date|shortdate }}</td><td>{{ i.due_date|shortdate }}</td><td><span class="badge {{ i.status }}">{{ i.status }}</span></td><td class="num">{{ inv_totals[i.id]|money }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No invoices yet. The next number will be {{ next_number }}.</td></tr>{% endfor %}
+</tbody></table>
+
+{% elif tab=='notes' %}
+<form method="post" action="/projects/{{ p.id }}/notes" class="card"><label>Project notes</label><textarea name="notes" rows="14">{{ p.notes or '' }}</textarea><p><button class="primary">Save notes</button></p></form>
+
+{% elif tab=='settings' %}
+<form method="post" action="/projects/{{ p.id }}/edit" class="card">{% include "_project_fields.html" %}<input type="hidden" name="tab" value="settings">
+<p class="muted">Next invoice number: {{ next_number }}</p><p><button class="primary">Save project</button></p></form>
+<form method="post" action="/projects/{{ p.id }}/delete" data-confirm="Click again to delete everything"><button class="danger">Delete project</button></form>
+{% endif %}
+{% endblock %}

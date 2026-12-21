@@ -1,0 +1,15 @@
+services:
+  timetracker:
+    build: .
+    image: timetracker:latest
+    container_name: timetracker
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data          # database, daily backups and expense receipts live here
+    environment:
+      TZ: America/Los_Angeles  # your time zone: timers and billing dates use it
+      # Set to 1 once the app is served over https (behind a reverse proxy such as Caddy,
+      # Traefik, Nginx Proxy Manager or a Cloudflare tunnel). Leave 0 for plain http on your LAN.
+      TIMETRACKER_HTTPS: "0"

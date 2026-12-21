@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}Time Tracker{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}"></head>
+<body>
+{% if session.auth %}
+<header class="top">
+  <a class="brand" href="/">⏱ Time Tracker</a>
+  {% set ep = request.endpoint or '' %}
+  <nav>
+    <a href="/" class="{{ 'on' if ep=='dashboard' }}">Dashboard</a>
+    <a href="/projects" class="{{ 'on' if ep.startswith('project') or ep.startswith('task') }}">Projects</a>
+    <a href="/entries" class="{{ 'on' if ep.startswith('entr') }}">Time</a>
+    <a href="/invoices" class="{{ 'on' if ep.startswith('invoice') }}">Invoices</a>
+    <a href="/reports" class="{{ 'on' if ep=='reports' }}">Reports</a>
+    <a href="/clients" class="{{ 'on' if ep.startswith('client') or ep.startswith('contact') }}">Clients</a>
+    <a href="/settings" class="{{ 'on' if ep=='settings_page' }}">Settings</a>
+  </nav>
+  <span class="spacer"></span>
+  <form method="post" action="/logout"><button class="link">Log out</button></form>
+</header>
+<div class="timerbar">{% for t in active_timers %}<div class="tchip {{ 'running' if t.running else 'paused' }}">
+  <a href="/tasks/{{ t.task_id }}"><b>{{ t.task_name }}</b></a><span class="muted">{{ t.project_name }}</span>
+  <span class="clock" data-elapsed="{{ t.elapsed }}" data-running="{{ 1 if t.running else 0 }}">{{ t.elapsed|hms }}</span>
+  {% if t.running %}<button class="sm" data-timer="pause" data-task="{{ t.task_id }}">Pause</button>
+  {% else %}<button class="sm go" data-timer="start" data-task="{{ t.task_id }}">Resume</button>{% endif %}
+  <button class="sm" data-timer="stop" data-task="{{ t.task_id }}">Stop</button>
+  {% if t.long %}<span class="badge cancelled" title="Over 8 hours or started before today. Trim it with -60 on the task page, or discard it.">check: still working?</span>{% endif %}
+</div>{% endfor %}</div>
+{% endif %}
+<main>
+{% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}{% endwith %}
+{% block body %}{% endblock %}
+</main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body></html>

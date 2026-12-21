@@ -1,0 +1,10 @@
+{# expects: task_id, tm (timer dict or None), small (bool) #}
+{% if tm %}
+  {% if not hide_clock %}<span class="clock" style="font-weight:700;font-variant-numeric:tabular-nums" data-elapsed="{{ tm.elapsed }}" data-running="{{ 1 if tm.running else 0 }}">{{ tm.elapsed|hms }}</span>{% endif %}
+  {% if tm.running %}<button class="sm" data-timer="pause" data-task="{{ task_id }}">⏸ Pause</button>
+  {% else %}<button class="sm go" data-timer="start" data-task="{{ task_id }}">▶ Resume</button>{% endif %}
+  <button class="sm" data-timer="stop" data-task="{{ task_id }}">⏹ Stop</button>
+  <span class="adj">{% for m in [-60,-30,-15,15,30,60] %}<button class="sm" data-timer="adjust" data-task="{{ task_id }}" data-minutes="{{ m }}" title="{{ 'Add' if m>0 else 'Remove' }} {{ m|abs }} minutes">{{ '+' if m>0 }}{{ m }}</button>{% endfor %}</span>
+{% else %}
+  <button class="sm go" data-timer="start" data-task="{{ task_id }}">▶ Start</button>
+{% endif %}

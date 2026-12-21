@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block body %}
+<h1>Time entries</h1>
+<form method="get" class="card">
+  <div class="row">
+    <div style="width:150px"><label>Period</label><select name="period" onchange="this.form.submit()">
+      <option value="month" {{ 'selected' if f.period=='month' }}>Month</option><option value="range" {{ 'selected' if f.period=='range' }}>Date range</option><option value="all" {{ 'selected' if f.period=='all' }}>All time</option></select></div>
+    {% if f.period=='month' %}<div style="width:170px"><label>Month</label><input type="month" name="month" value="{{ f.month }}"></div>
+    {% elif f.period=='range' %}<div style="width:160px"><label>From</label><input type="date" name="date_from" value="{{ f.date_from or '' }}"></div><div style="width:160px"><label>To</label><input type="date" name="date_to" value="{{ f.date_to or '' }}"></div>{% endif %}
+    <div class="field"><label>Client</label><select name="client_id"><option value="">All clients</option>{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if f.client_id==c.id }}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>Project</label><select name="project_id"><option value="">All projects</option>{% for p in projects %}<option value="{{ p.id }}" {{ 'selected' if f.project_id==p.id }}>{{ p.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label>Task</label><input name="task" list="tasknames" value="{{ f.task }}" placeholder="Any task"><datalist id="tasknames">{% for t in tasks %}<option value="{{ t.name }}">{% endfor %}</datalist></div>
+    <div style="width:140px"><label>Billing state</label><select name="state">{% for v,l in [('all','All'),('unbilled','Not billed'),('billed','Billed'),('paid','Paid')] %}<option value="{{ v }}" {{ 'selected' if f.state==v }}>{{ l }}</option>{% endfor %}</select></div>
+    <button class="primary">Filter</button>
+    <a class="btn" href="?{{ request.query_string.decode() }}&format=csv">Export CSV</a>
+  </div>
+</form>
+{% include "_entries_table.html" %}
+<div class="card" style="margin-top:12px;display:flex;gap:30px">
+  <div><div class="muted">Entries</div><div class="stat">{{ rows|length }}</div></div>
+  <div><div class="muted">Total time</div><div class="stat">{{ total|hm }} <span class="muted" style="font-size:14px">({{ total|hours }} h)</span></div></div>
+  {% if amount is not none %}<div><div class="muted">Billable amount</div><div class="stat">{{ amount|money }}</div></div>
+  {% else %}<div class="muted" style="align-self:center">Filter to one project to see the billable amount.</div>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block body %}
+<div class="row" style="justify-content:space-between"><h1>Clients</h1><a class="btn primary" href="/clients/new">+ New client</a></div>
+<table><thead><tr><th>Number</th><th>Name</th><th>Invoice day</th><th>Due after</th><th class="num">Contacts</th><th class="num">Projects</th></tr></thead><tbody>
+{% for c in clients %}<tr><td>{{ c.number or '' }}</td><td><a href="/clients/{{ c.id }}">{{ c.name }}</a></td>
+<td>{{ c.invoice_day or '—' }}</td><td>{{ c.due_days }} days</td><td class="num">{{ c.ncontacts }}</td><td class="num">{{ c.nprojects }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No clients yet.</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

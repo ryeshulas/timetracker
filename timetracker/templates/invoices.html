@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block body %}
+<div class="row" style="justify-content:space-between"><h1>Invoices</h1><a class="btn primary" href="/invoices/new">+ New invoice</a></div>
+<form method="get" class="card row">
+  <div class="field"><label>Client number</label><input name="client_number" value="{{ a.client_number or '' }}"></div>
+  <div class="field"><label>Client name</label><input name="client_name" value="{{ a.client_name or '' }}"></div>
+  <div class="field"><label>Project</label><input name="project" value="{{ a.project or '' }}"></div>
+  <div style="width:150px"><label>Status</label><select name="status"><option value="">Any</option>{% for s in INVOICE_STATUSES %}<option {{ 'selected' if a.status==s }}>{{ s }}</option>{% endfor %}</select></div>
+  <button class="primary">Filter</button> <a class="btn" href="/invoices">Clear</a>
+</form>
+<table><thead><tr><th>Invoice #</th><th>Client #</th><th>Client</th><th>Project</th><th>Date</th><th>Due</th><th>Status</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr>
+  <td><a href="/invoices/{{ r.id }}"><b>{{ r.number }}</b></a>{% if r.auto_generated %} <span class="muted" title="Created automatically">auto</span>{% endif %}</td>
+  <td>{{ r.client_number or '' }}</td><td>{{ r.client_name or '' }}</td>
+  <td>{{ r.project_name or '' }}{% if r.is_test %} <span class="badge test">test</span>{% endif %}</td>
+  <td>{{ r.invoice_date|shortdate }}</td><td>{{ r.due_date|shortdate }}</td>
+  <td><form method="post" action="/invoices/{{ r.id }}/status" style="margin:0"><input type="hidden" name="back" value="{{ request.full_path }}">
+    <select name="status" onchange="this.form.submit()" style="width:auto">{% for s in INVOICE_STATUSES %}<option {{ 'selected' if r.status==s }}>{{ s }}</option>{% endfor %}</select></form></td>
+  <td class="num">{{ tot[r.id]|money }}</td>
+  <td style="white-space:nowrap"><a class="btn sm" href="/invoices/{{ r.id }}/pdf">PDF</a> <a class="btn sm" href="/invoices/{{ r.id }}/xlsx">Excel</a></td></tr>
+{% else %}<tr><td colspan="9" class="muted">No invoices.</td></tr>{% endfor %}
+</tbody>
+{% if rows %}<tfoot><tr><td colspan="7">Total ({{ rows|length }})</td><td class="num">{{ tot.values()|sum|money }}</td><td></td></tr></tfoot>{% endif %}
+</table>
+{% endblock %}

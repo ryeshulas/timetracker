@@ -1,0 +1,18 @@
+{% set sel_client = (p.client_id if p else (request.args.get('client_id')|int)) %}
+<div class="grid">
+  <div><label>Project name *</label><input name="name" required value="{{ p.name if p else '' }}"></div>
+  <div><label>Client</label><select name="client_id"><option value="">— none —</option>{% for c in clients %}<option value="{{ c.id }}" {{ 'selected' if c.id==sel_client }}>{{ c.name }}</option>{% endfor %}</select></div>
+  <div><label>Start date</label><input type="date" name="start_date" value="{{ p.start_date if p and p.start_date else today }}"></div>
+  <div><label>End date (optional)</label><input type="date" name="end_date" value="{{ p.end_date if p and p.end_date else '' }}"></div>
+  <div><label>Status</label><select name="status"><option value="open" {{ 'selected' if not p or p.status=='open' }}>Open</option><option value="closed" {{ 'selected' if p and p.status=='closed' }}>Closed / completed</option></select></div>
+  <div><label>&nbsp;</label><label class="inline"><input type="checkbox" name="is_test" {{ 'checked' if p and p.is_test }}> Test project (practice only)</label></div>
+</div>
+<h2>Billing</h2>
+<div class="grid">
+  <div><label>Billing cycle</label><select name="billing_cycle">{% for k,v in CYCLES.items() %}<option value="{{ k }}" {{ 'selected' if (p.billing_cycle if p else 'monthly')==k }}>{{ v }}</option>{% endfor %}</select></div>
+  <div><label>Hourly rate ($)</label><input type="number" step="0.01" name="hourly_rate" value="{{ p.hourly_rate if p else '' }}" placeholder="150"></div>
+  <div><label>Next billing date (auto invoice)</label><input type="date" name="next_billing_date" value="{{ p.next_billing_date if p and p.next_billing_date else '' }}"><div class="muted" style="font-size:12px">Blank = use the client's invoice day. Not used for ad hoc.</div></div>
+  <div><label>Flat fee per cycle (optional, monthly/yearly)</label><input type="number" step="0.01" name="fixed_fee" value="{{ p.fixed_fee if p and p.fixed_fee else '' }}"></div>
+  <div><label>Starting invoice number</label><input type="number" min="1" name="start_invoice_number" value="{{ p.start_invoice_number if p else 1 }}"></div>
+</div>
+{% if not p %}<div style="margin-top:10px"><label>Project notes</label><textarea name="notes"></textarea></div>{% else %}<input type="hidden" name="notes" value="{{ p.notes or '' }}">{% endif %}

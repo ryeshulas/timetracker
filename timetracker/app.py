@@ -1,0 +1,936 @@
+"""Flask web app: routes and page handlers."""
+import csv
+import io
+import os
+import secrets
+import time
+from datetime import date, timedelta
+from functools import wraps
+
+from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template, request,
+                   session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from . import invoicing, timers
+from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
+from .exports import to_pdf, to_xlsx
+from .util import (fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
+                   parse_date, parse_hm, short_date, today)
+
+TASK_STATUSES = [("planned", "Planned"), ("in_progress", "In progress"), ("completed", "Completed")]
+PHONE_TYPES = ["business", "mobile", "home", "other"]
+
+
+def _secret_key():
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    conn = connect()
+    row = conn.execute("SELECT value FROM settings WHERE key = 'secret_key'").fetchone()
+    if row:
+        key = row[0]
+    else:
+        key = secrets.token_hex(32)
+        conn.execute("INSERT INTO settings(key, value) VALUES ('secret_key', ?)", (key,))
+        conn.commit()
+    conn.close()
+    return key
+
+
+def create_app():
+    init_db()
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=_secret_key(),
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_HTTPONLY=True,
+        # set TIMETRACKER_HTTPS=1 when the app is served over https (recommended on the internet)
+        SESSION_COOKIE_SECURE=os.environ.get("TIMETRACKER_HTTPS") == "1",
+        PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+    )
+    app.teardown_appcontext(close_db)
+    if os.environ.get("TIMETRACKER_BEHIND_PROXY", "1") == "1":
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+    app.jinja_env.filters.update(hm=fmt_hm, hms=fmt_hms, money=money, longdate=long_date,
+                                 shortdate=short_date, hours=hours)
+    app.jinja_env.globals.update(TASK_STATUSES=TASK_STATUSES, CYCLES=invoicing.CYCLES,
+                                 INVOICE_STATUSES=invoicing.INVOICE_STATUSES, PHONE_TYPES=PHONE_TYPES,
+                                 line_amount=invoicing.line_amount)
+
+    # ------------------------------------------------------------------ auth
+    failed = {"count": 0, "until": 0.0}
+
+    @app.before_request
+    def guard():
+        if request.endpoint in ("static", "login", "setup_password", "health"):
+            return None
+        if not settings().get("password_hash"):
+            return redirect(url_for("setup_password"))
+        if not session.get("auth"):
+            return redirect(url_for("login", next=request.full_path if request.method == "GET" else None))
+        # same-origin check on writes (basic CSRF protection for a single-user app)
+        if request.method == "POST":
+            origin = request.headers.get("Origin")
+            if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+                abort(403)
+        _auto_invoice_tick()
+        return None
+
+    last_run = {"t": 0.0}
+
+    def _auto_invoice_tick():
+        if time.time() - last_run["t"] < 300:
+            return
+        last_run["t"] = time.time()
+        made = invoicing.run_auto_invoices()
+        if made:
+            flash(f"{len(made)} invoice(s) were created automatically and are waiting for your review.", "ok")
+        _nightly_backup()
+
+    def _nightly_backup():
+        """Keep one backup copy of the database per day, for 30 days."""
+        import sqlite3
+        folder = data_dir() / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / f"timetracker-{today().isoformat()}.db"
+        if not target.exists():
+            dst = sqlite3.connect(target)
+            get_db().backup(dst)
+            dst.close()
+        for old in sorted(folder.glob("timetracker-*.db"))[:-30]:
+            old.unlink()
+
+    @app.route("/health")
+    def health():
+        return "ok"
+
+    @app.route("/setup", methods=["GET", "POST"])
+    def setup_password():
+        if settings().get("password_hash"):
+            return redirect(url_for("login"))
+        if request.method == "POST":
+            pw = request.form.get("password", "")
+            if len(pw) < 8 or pw != request.form.get("confirm"):
+                flash("Passwords must match and be at least 8 characters.", "err")
+            else:
+                ex("INSERT OR REPLACE INTO settings(key, value) VALUES ('password_hash', ?)",
+                   (generate_password_hash(pw),))
+                session.permanent = True
+                session["auth"] = True
+                flash("Password set. Next, add your name and address under Settings.", "ok")
+                return redirect(url_for("settings_page"))
+        return render_template("login.html", setup=True)
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if request.method == "POST":
+            if time.time() < failed["until"]:
+                flash("Too many attempts. Wait a minute and try again.", "err")
+            elif check_password_hash(settings().get("password_hash") or "", request.form.get("password", "")):
+                failed["count"] = 0
+                session.permanent = True
+                session["auth"] = True
+                nxt = request.args.get("next") or ""
+                return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("dashboard"))
+            else:
+                failed["count"] += 1
+                if failed["count"] >= 5:
+                    failed.update(count=0, until=time.time() + 60)
+                flash("Wrong password.", "err")
+        return render_template("login.html", setup=False)
+
+    @app.route("/logout", methods=["POST"])
+    def logout():
+        session.clear()
+        return redirect(url_for("login"))
+
+    # --------------------------------------------------------------- helpers
+    def form(name, default=None):
+        v = request.form.get(name)
+        if v is None:
+            return default
+        v = v.strip()
+        return v if v != "" else default
+
+    def num(name, default=None, cast=float):
+        v = form(name)
+        try:
+            return cast(v) if v is not None else default
+        except ValueError:
+            return default
+
+    def back(default):
+        ref = request.form.get("back") or request.args.get("back")
+        return redirect(ref if ref and ref.startswith("/") and not ref.startswith("//") else default)
+
+    def get_or_404(sql, arg):
+        row = q(sql, (arg,), one=True)
+        if row is None:
+            abort(404)
+        return row
+
+    def project_list(open_only=False):
+        sql = """SELECT p.*, c.name AS client_name, c.number AS client_number FROM projects p
+                 LEFT JOIN clients c ON c.id = p.client_id"""
+        if open_only:
+            sql += " WHERE p.status = 'open'"
+        return q(sql + " ORDER BY p.status DESC, p.is_test, p.name")
+
+    def board_tasks(project_id):
+        rows = q("""SELECT k.*, COALESCE((SELECT SUM(seconds) FROM time_entries e WHERE e.task_id = k.id), 0) AS secs,
+                           COALESCE((SELECT SUM(seconds) FROM time_entries e WHERE e.task_id = k.id AND e.invoice_id IS NULL), 0) AS unbilled
+                    FROM tasks k WHERE k.project_id = ? ORDER BY k.position, k.id""", (project_id,))
+        tmap = {t["task_id"]: t for t in timers.active_timers()}
+        cols = {s: [] for s, _ in TASK_STATUSES}
+        for r in rows:
+            d = dict(r)
+            d["timer"] = tmap.get(r["id"])
+            cols.setdefault(r["status"], []).append(d)
+        return cols
+
+    @app.context_processor
+    def inject():
+        if not session.get("auth"):
+            return {}
+        return {"active_timers": timers.active_timers(), "me": settings()}
+
+    # ------------------------------------------------------------- dashboard
+    @app.route("/")
+    def dashboard():
+        projects = project_list(open_only=True)
+        summary = []
+        for p in projects:
+            months = q("""SELECT strftime('%Y-%m', e.entry_date) AS ym, SUM(e.seconds) AS secs
+                          FROM time_entries e JOIN tasks k ON k.id = e.task_id
+                          WHERE k.project_id = ? AND e.invoice_id IS NULL
+                          GROUP BY ym ORDER BY ym DESC""", (p["id"],))
+            exp = q("SELECT COALESCE(SUM(amount),0) AS a FROM expenses WHERE project_id = ? AND invoice_id IS NULL",
+                    (p["id"],), one=True)["a"]
+            summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B %Y"))
+                                               for m in months],
+                            "total": sum(m["secs"] for m in months), "expenses": exp})
+        view = request.args.get("view", "board")
+        pid = request.args.get("project", type=int) or (projects[0]["id"] if projects else None)
+        state = request.args.get("state", "unbilled")
+        board = board_tasks(pid) if (view == "board" and pid) else None
+        entries = None
+        if view == "entries":
+            sql, args = _entry_sql({"project_id": pid, "state": state})
+            entries = q(sql, args)
+        return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
+                               state=state, board=board, entries=entries, review=invoicing.awaiting_review(),
+                               overdue=invoicing.overdue(),
+                               inv_total=lambda i: invoicing.totals(i)["total"])
+
+    # -------------------------------------------------------------- settings
+    @app.route("/settings", methods=["GET", "POST"])
+    def settings_page():
+        keys = ["my_name", "my_address1", "my_address2", "my_phone", "my_email", "invoice_footer",
+                "invoice_number_width", "rounding_minutes"]
+        if request.method == "POST":
+            for k in keys:
+                ex("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)", (k, request.form.get(k, "").strip()))
+            pw = request.form.get("new_password", "")
+            if pw:
+                if len(pw) < 8:
+                    flash("New password must be at least 8 characters; it was not changed.", "err")
+                else:
+                    ex("INSERT OR REPLACE INTO settings(key, value) VALUES ('password_hash', ?)",
+                       (generate_password_hash(pw),))
+            flash("Settings saved.", "ok")
+            return redirect(url_for("settings_page"))
+        return render_template("settings.html", s=settings())
+
+    @app.route("/backup")
+    def backup():
+        """Download a copy of the whole database file."""
+        import sqlite3
+        import tempfile
+        src = get_db()
+        with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+            dst = sqlite3.connect(tmp.name)
+            src.backup(dst)
+            dst.close()
+            data = open(tmp.name, "rb").read()
+        return Response(data, mimetype="application/octet-stream", headers={
+            "Content-Disposition": f"attachment; filename=timetracker-backup-{today().isoformat()}.db"})
+
+    # --------------------------------------------------------------- clients
+    @app.route("/clients")
+    def clients():
+        rows = q("""SELECT c.*, (SELECT COUNT(*) FROM projects p WHERE p.client_id = c.id) AS nprojects,
+                           (SELECT COUNT(*) FROM contacts t WHERE t.client_id = c.id) AS ncontacts
+                    FROM clients c ORDER BY c.name""")
+        return render_template("clients.html", clients=rows)
+
+    def _save_client(cid=None):
+        vals = (form("number"), form("name", ""), form("address"), num("invoice_day", cast=int),
+                num("due_days", 14, int), form("payment_terms"), form("notes"))
+        if not vals[1]:
+            flash("Client name is required.", "err")
+            return None
+        if cid:
+            ex("""UPDATE clients SET number=?, name=?, address=?, invoice_day=?, due_days=?, payment_terms=?, notes=?
+                  WHERE id=?""", (*vals, cid))
+            return cid
+        return ex("""INSERT INTO clients(number, name, address, invoice_day, due_days, payment_terms, notes)
+                     VALUES (?,?,?,?,?,?,?)""", vals)
+
+    @app.route("/clients/new", methods=["GET", "POST"])
+    def client_new():
+        if request.method == "POST":
+            cid = _save_client()
+            if cid:
+                flash("Client added.", "ok")
+                return redirect(url_for("client_view", cid=cid))
+        nxt = q("SELECT COUNT(*) AS n FROM clients", one=True)["n"] + 1
+        return render_template("client_form.html", c=None, suggested_number=f"C{nxt:03d}")
+
+    @app.route("/clients/<int:cid>", methods=["GET", "POST"])
+    def client_view(cid):
+        c = get_or_404("SELECT * FROM clients WHERE id = ?", cid)
+        if request.method == "POST":
+            if _save_client(cid):
+                flash("Client saved.", "ok")
+            return redirect(url_for("client_view", cid=cid))
+        contacts = []
+        for t in q("SELECT * FROM contacts WHERE client_id = ? ORDER BY name", (cid,)):
+            contacts.append({"c": t,
+                             "phones": q("SELECT * FROM contact_phones WHERE contact_id = ?", (t["id"],)),
+                             "emails": q("SELECT * FROM contact_emails WHERE contact_id = ? ORDER BY is_primary DESC",
+                                         (t["id"],))})
+        projects = q("SELECT * FROM projects WHERE client_id = ? ORDER BY name", (cid,))
+        return render_template("client_view.html", c=c, contacts=contacts, projects=projects)
+
+    @app.route("/clients/<int:cid>/delete", methods=["POST"])
+    def client_delete(cid):
+        ex("DELETE FROM clients WHERE id = ?", (cid,))
+        flash("Client deleted. Its projects were kept without a client.", "ok")
+        return redirect(url_for("clients"))
+
+    def _save_contact(client_id, contact_id=None):
+        vals = (form("name", ""), form("title"), form("address"), 1 if request.form.get("receive_invoices") else 0,
+                form("invoice_email"), form("notes"))
+        if not vals[0]:
+            flash("Contact name is required.", "err")
+            return None
+        db = get_db()
+        if contact_id:
+            db.execute("""UPDATE contacts SET name=?, title=?, address=?, receive_invoices=?, invoice_email=?, notes=?
+                          WHERE id=?""", (*vals, contact_id))
+        else:
+            contact_id = db.execute("""INSERT INTO contacts(client_id, name, title, address, receive_invoices,
+                                       invoice_email, notes) VALUES (?,?,?,?,?,?,?)""", (client_id, *vals)).lastrowid
+        db.execute("DELETE FROM contact_phones WHERE contact_id = ?", (contact_id,))
+        for number, ptype in zip(request.form.getlist("phone"), request.form.getlist("phone_type")):
+            if number.strip():
+                db.execute("INSERT INTO contact_phones(contact_id, number, type) VALUES (?,?,?)",
+                           (contact_id, number.strip(), ptype if ptype in PHONE_TYPES else "other"))
+        db.execute("DELETE FROM contact_emails WHERE contact_id = ?", (contact_id,))
+        primary = request.form.get("primary_email", "0")
+        emails = request.form.getlist("email")
+        kept = [(i, e.strip()) for i, e in enumerate(emails) if e.strip()]
+        has_primary = any(str(i) == primary for i, _ in kept)
+        for n, (i, e) in enumerate(kept):
+            is_primary = (str(i) == primary) if has_primary else n == 0
+            db.execute("INSERT INTO contact_emails(contact_id, email, is_primary) VALUES (?,?,?)",
+                       (contact_id, e, 1 if is_primary else 0))
+        if vals[3] and not vals[4] and kept:
+            prim = [e for i, e in kept if str(i) == primary] or [kept[0][1]]
+            db.execute("UPDATE contacts SET invoice_email = ? WHERE id = ?", (prim[0], contact_id))
+        db.commit()
+        return contact_id
+
+    @app.route("/clients/<int:cid>/contacts/new", methods=["GET", "POST"])
+    def contact_new(cid):
+        c = get_or_404("SELECT * FROM clients WHERE id = ?", cid)
+        if request.method == "POST":
+            if _save_contact(cid):
+                flash("Contact added.", "ok")
+                return redirect(url_for("client_view", cid=cid))
+        return render_template("contact_form.html", client=c, t=None, phones=[], emails=[])
+
+    @app.route("/contacts/<int:tid>", methods=["GET", "POST"])
+    def contact_edit(tid):
+        t = get_or_404("SELECT * FROM contacts WHERE id = ?", tid)
+        c = q("SELECT * FROM clients WHERE id = ?", (t["client_id"],), one=True)
+        if request.method == "POST":
+            if _save_contact(t["client_id"], tid):
+                flash("Contact saved.", "ok")
+                return redirect(url_for("client_view", cid=t["client_id"]))
+        return render_template("contact_form.html", client=c, t=t,
+                               phones=q("SELECT * FROM contact_phones WHERE contact_id = ?", (tid,)),
+                               emails=q("SELECT * FROM contact_emails WHERE contact_id = ? ORDER BY is_primary DESC",
+                                        (tid,)))
+
+    @app.route("/contacts/<int:tid>/delete", methods=["POST"])
+    def contact_delete(tid):
+        t = get_or_404("SELECT * FROM contacts WHERE id = ?", tid)
+        ex("DELETE FROM contacts WHERE id = ?", (tid,))
+        flash("Contact deleted.", "ok")
+        return redirect(url_for("client_view", cid=t["client_id"]))
+
+    # -------------------------------------------------------------- projects
+    @app.route("/projects")
+    def projects():
+        rows = q("""SELECT p.*, c.name AS client_name,
+                      (SELECT COALESCE(SUM(e.seconds),0) FROM time_entries e JOIN tasks k ON k.id=e.task_id
+                       WHERE k.project_id = p.id AND e.invoice_id IS NULL) AS unbilled
+                    FROM projects p LEFT JOIN clients c ON c.id = p.client_id
+                    ORDER BY p.status DESC, p.is_test, p.name""")
+        return render_template("projects.html", projects=rows)
+
+    def _save_project(pid=None):
+        cycle = form("billing_cycle", "monthly")
+        if cycle not in invoicing.CYCLES:
+            cycle = "monthly"
+        next_bill = form("next_billing_date")
+        client_id = num("client_id", cast=int)
+        if not next_bill and cycle != "adhoc" and client_id:
+            c = q("SELECT invoice_day FROM clients WHERE id = ?", (client_id,), one=True)
+            if c and c["invoice_day"]:
+                next_bill = next_day_of_month(c["invoice_day"], today() + timedelta(days=1)).isoformat()
+        vals = (client_id, form("name", ""), form("start_date"), form("end_date"), cycle, next_bill,
+                num("hourly_rate", 0.0), num("fixed_fee"), num("start_invoice_number", 1, int),
+                form("status", "open"), 1 if request.form.get("is_test") else 0, form("notes"))
+        if not vals[1]:
+            flash("Project name is required.", "err")
+            return None
+        if pid:
+            ex("""UPDATE projects SET client_id=?, name=?, start_date=?, end_date=?, billing_cycle=?, next_billing_date=?,
+                  hourly_rate=?, fixed_fee=?, start_invoice_number=?, status=?, is_test=?, notes=? WHERE id=?""",
+               (*vals, pid))
+            return pid
+        return ex("""INSERT INTO projects(client_id, name, start_date, end_date, billing_cycle, next_billing_date,
+                     hourly_rate, fixed_fee, start_invoice_number, status, is_test, notes)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
+
+    @app.route("/projects/new", methods=["GET", "POST"])
+    def project_new():
+        if request.method == "POST":
+            pid = _save_project()
+            if pid:
+                flash("Project created.", "ok")
+                return redirect(url_for("project_view", pid=pid))
+        return render_template("project_form.html", p=None, clients=q("SELECT * FROM clients ORDER BY name"),
+                               today=today().isoformat())
+
+    @app.route("/projects/<int:pid>")
+    def project_view(pid):
+        p = get_or_404("""SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id = p.client_id
+                          WHERE p.id = ?""", pid)
+        tab = request.args.get("tab", "board")
+        expenses = q("""SELECT x.*, i.number AS invoice_number, i.status AS invoice_status FROM expenses x
+                        LEFT JOIN invoices i ON i.id = x.invoice_id WHERE x.project_id = ? ORDER BY expense_date DESC""",
+                     (pid,))
+        invoices = q("SELECT * FROM invoices WHERE project_id = ? ORDER BY invoice_date DESC, id DESC", (pid,))
+        inv_totals = {i["id"]: invoicing.totals(i["id"])["total"] for i in invoices}
+        return render_template("project_view.html", p=p, tab=tab, board=board_tasks(pid), expenses=expenses,
+                               invoices=invoices, inv_totals=inv_totals,
+                               clients=q("SELECT * FROM clients ORDER BY name"),
+                               next_number=invoicing.next_invoice_number(pid), today=today().isoformat())
+
+    @app.route("/projects/<int:pid>/edit", methods=["POST"])
+    def project_edit(pid):
+        if _save_project(pid):
+            flash("Project saved.", "ok")
+        return redirect(url_for("project_view", pid=pid, tab=request.form.get("tab", "settings")))
+
+    @app.route("/projects/<int:pid>/notes", methods=["POST"])
+    def project_notes(pid):
+        ex("UPDATE projects SET notes = ? WHERE id = ?", (form("notes"), pid))
+        flash("Notes saved.", "ok")
+        return redirect(url_for("project_view", pid=pid, tab="notes"))
+
+    @app.route("/projects/<int:pid>/delete", methods=["POST"])
+    def project_delete(pid):
+        if q("SELECT 1 FROM invoices WHERE project_id = ? AND status != 'cancelled'", (pid,), one=True):
+            flash("This project has invoices. Close it instead, or delete its invoices first.", "err")
+            return redirect(url_for("project_view", pid=pid, tab="settings"))
+        ex("DELETE FROM projects WHERE id = ?", (pid,))
+        flash("Project deleted.", "ok")
+        return redirect(url_for("projects"))
+
+    # -------------------------------------------------------------- expenses
+    RECEIPT_TYPES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
+
+    def _save_receipt(xid):
+        f = request.files.get("receipt")
+        if not f or not f.filename:
+            return
+        ext = os.path.splitext(f.filename)[1].lower()
+        if ext not in RECEIPT_TYPES:
+            flash("Receipts must be a PDF or an image.", "err")
+            return
+        folder = data_dir() / "receipts"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"expense-{xid}-{secrets.token_hex(4)}{ext}"
+        f.save(folder / name)
+        old = q("SELECT receipt_file FROM expenses WHERE id = ?", (xid,), one=True)["receipt_file"]
+        if old and (folder / old).exists():
+            (folder / old).unlink()
+        ex("UPDATE expenses SET receipt_file = ? WHERE id = ?", (name, xid))
+
+    @app.route("/receipts/<int:xid>")
+    def receipt(xid):
+        from flask import send_from_directory
+        x = get_or_404("SELECT receipt_file FROM expenses WHERE id = ?", xid)
+        if not x["receipt_file"]:
+            abort(404)
+        return send_from_directory(data_dir() / "receipts", x["receipt_file"])
+
+    @app.route("/projects/<int:pid>/expenses", methods=["POST"])
+    def expense_add(pid):
+        if not form("name") or num("amount") is None:
+            flash("Expense needs a name and an amount.", "err")
+        else:
+            xid = ex("INSERT INTO expenses(project_id, expense_date, name, description, amount) VALUES (?,?,?,?,?)",
+                     (pid, form("expense_date", today().isoformat()), form("name"), form("description"), num("amount")))
+            _save_receipt(xid)
+            flash("Expense added.", "ok")
+        return redirect(url_for("project_view", pid=pid, tab="expenses"))
+
+    @app.route("/expenses/<int:xid>", methods=["POST"])
+    def expense_edit(xid):
+        x = get_or_404("SELECT * FROM expenses WHERE id = ?", xid)
+        if request.form.get("delete"):
+            ex("DELETE FROM expenses WHERE id = ?", (xid,))
+            flash("Expense deleted.", "ok")
+        else:
+            ex("UPDATE expenses SET expense_date=?, name=?, description=?, amount=? WHERE id=?",
+               (form("expense_date", x["expense_date"]), form("name", x["name"]), form("description"),
+                num("amount", x["amount"]), xid))
+            _save_receipt(xid)
+            flash("Expense saved.", "ok")
+        return redirect(url_for("project_view", pid=x["project_id"], tab="expenses"))
+
+    # ----------------------------------------------------------------- tasks
+    @app.route("/projects/<int:pid>/tasks", methods=["POST"])
+    def task_add(pid):
+        if not form("name"):
+            flash("Task name is required.", "err")
+        else:
+            status = form("status", "planned")
+            pos = q("SELECT COALESCE(MAX(position), 0) + 1 AS n FROM tasks WHERE project_id = ?", (pid,), one=True)["n"]
+            ex("""INSERT INTO tasks(project_id, name, description, start_date, end_date, status, position)
+                  VALUES (?,?,?,?,?,?,?)""",
+               (pid, form("name"), form("description"), form("start_date", today().isoformat()), form("end_date"),
+                status, pos))
+        return back(url_for("project_view", pid=pid))
+
+    @app.route("/tasks/<int:tid>", methods=["GET", "POST"])
+    def task_view(tid):
+        t = get_or_404("""SELECT k.*, p.name AS project_name, p.hourly_rate FROM tasks k
+                          JOIN projects p ON p.id = k.project_id WHERE k.id = ?""", tid)
+        if request.method == "POST":
+            status = form("status", t["status"])
+            ex("""UPDATE tasks SET name=?, description=?, start_date=?, end_date=?, status=?, notes=?, billable=?
+                  WHERE id=?""",
+               (form("name", t["name"]), form("description"), form("start_date"), form("end_date"),
+                status if status in dict(TASK_STATUSES) else t["status"], form("notes"),
+                1 if request.form.get("billable") else 0, tid))
+            flash("Task saved.", "ok")
+            return redirect(url_for("task_view", tid=tid))
+        entries = q("""SELECT e.*, i.number AS invoice_number, i.status AS invoice_status FROM time_entries e
+                       LEFT JOIN invoices i ON i.id = e.invoice_id WHERE e.task_id = ?
+                       ORDER BY e.entry_date DESC, e.start_time DESC""", (tid,))
+        tm = next((x for x in timers.active_timers() if x["task_id"] == tid), None)
+        return render_template("task_view.html", t=t, entries=entries, timer=tm,
+                               total=sum(e["seconds"] for e in entries), today=today().isoformat())
+
+    @app.route("/tasks/<int:tid>/delete", methods=["POST"])
+    def task_delete(tid):
+        t = get_or_404("SELECT * FROM tasks WHERE id = ?", tid)
+        if q("SELECT 1 FROM time_entries WHERE task_id = ? AND invoice_id IS NOT NULL", (tid,), one=True):
+            flash("This task has invoiced time, so it can't be deleted. Mark it completed instead.", "err")
+            return redirect(url_for("task_view", tid=tid))
+        ex("DELETE FROM tasks WHERE id = ?", (tid,))
+        flash("Task deleted.", "ok")
+        return redirect(url_for("project_view", pid=t["project_id"]))
+
+    @app.route("/tasks/<int:tid>/move", methods=["POST"])
+    def task_move(tid):
+        data = request.get_json(silent=True) or {}
+        status = data.get("status")
+        order = data.get("order") or []
+        if status not in dict(TASK_STATUSES):
+            abort(400)
+        db = get_db()
+        db.execute("UPDATE tasks SET status = ? WHERE id = ?", (status, tid))
+        for i, task_id in enumerate(order):
+            db.execute("UPDATE tasks SET position = ? WHERE id = ?", (i, int(task_id)))
+        db.commit()
+        return jsonify(ok=True)
+
+    # ---------------------------------------------------------------- timers
+    @app.route("/timer/<int:tid>/<action>", methods=["POST"])
+    def timer_action(tid, action):
+        get_or_404("SELECT id FROM tasks WHERE id = ?", tid)
+        entry_id = None
+        if action == "start":
+            timers.start(tid)
+        elif action == "pause":
+            timers.pause(tid)
+        elif action == "stop":
+            entry_id = timers.stop(tid)
+            if not request.is_json:
+                flash("Timer stopped and time saved." if entry_id else "Timer stopped (no time recorded).", "ok")
+        elif action == "discard":
+            timers.discard(tid)
+        elif action == "adjust":
+            mins = request.values.get("minutes", type=int) or 0
+            if mins in (-60, -30, -15, 15, 30, 60):
+                timers.adjust(tid, mins)
+        else:
+            abort(400)
+        if request.is_json or request.headers.get("X-Requested-With") == "fetch":
+            return jsonify(timers=timers.active_timers(), entry_id=entry_id)
+        return back(url_for("task_view", tid=tid))
+
+    @app.route("/api/timers")
+    def api_timers():
+        return jsonify(timers=timers.active_timers())
+
+    # --------------------------------------------------------- time entries
+    def _entry_sql(f):
+        sql = """SELECT e.*, k.name AS task_name, k.project_id, p.name AS project_name, p.hourly_rate, p.is_test,
+                        c.name AS client_name, c.number AS client_number, c.id AS client_id,
+                        i.number AS invoice_number, i.status AS invoice_status
+                 FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
+                 LEFT JOIN clients c ON c.id = p.client_id LEFT JOIN invoices i ON i.id = e.invoice_id WHERE 1=1"""
+        args = []
+        if f.get("date_from"):
+            sql += " AND e.entry_date >= ?"
+            args.append(f["date_from"])
+        if f.get("date_to"):
+            sql += " AND e.entry_date <= ?"
+            args.append(f["date_to"])
+        if f.get("client_id"):
+            sql += " AND p.client_id = ?"
+            args.append(f["client_id"])
+        if f.get("project_id"):
+            sql += " AND k.project_id = ?"
+            args.append(f["project_id"])
+        if f.get("task"):
+            sql += " AND k.name LIKE ?"
+            args.append(f"%{f['task']}%")
+        state = f.get("state")
+        if state == "unbilled":
+            sql += " AND e.invoice_id IS NULL"
+        elif state == "billed":
+            sql += " AND e.invoice_id IS NOT NULL AND i.status != 'paid'"
+        elif state == "paid":
+            sql += " AND i.status = 'paid'"
+        return sql + " ORDER BY e.entry_date DESC, e.start_time DESC", args
+
+    def _entry_filters():
+        a = request.args
+        period = a.get("period", "month")
+        f = {"period": period, "client_id": a.get("client_id", type=int), "project_id": a.get("project_id", type=int),
+             "task": a.get("task", "").strip(), "state": a.get("state", "all"), "month": a.get("month") or today().strftime("%Y-%m")}
+        if period == "month":
+            y, m = map(int, f["month"].split("-"))
+            first, last = month_bounds(y, m)
+            f["date_from"], f["date_to"] = first.isoformat(), last.isoformat()
+        elif period == "range":
+            f["date_from"], f["date_to"] = a.get("date_from") or None, a.get("date_to") or None
+        else:  # all
+            f["date_from"] = f["date_to"] = None
+        return f
+
+    @app.route("/entries")
+    def entries():
+        f = _entry_filters()
+        sql, args = _entry_sql(f)
+        rows = q(sql, args)
+        total = sum(r["seconds"] for r in rows)
+        project_ids = {r["project_id"] for r in rows}
+        amount = None
+        if len(project_ids) == 1 or f.get("project_id"):
+            rate = rows[0]["hourly_rate"] if rows else 0
+            amount = round(total / 3600 * (rate or 0), 2)
+        if request.args.get("format") == "csv":
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["Client", "Project", "Task", "Date", "Start", "End", "Hours", "Billing state", "Invoice #"])
+            for r in rows:
+                w.writerow([r["client_name"], r["project_name"], r["task_name"], r["entry_date"], r["start_time"],
+                            r["end_time"], hours(r["seconds"]), invoicing.billing_state(r["invoice_id"], r["invoice_status"]),
+                            r["invoice_number"] or ""])
+            return Response(buf.getvalue(), mimetype="text/csv",
+                            headers={"Content-Disposition": "attachment; filename=time-entries.csv"})
+        return render_template("entries.html", rows=rows, f=f, total=total, amount=amount,
+                               clients=q("SELECT * FROM clients ORDER BY name"), projects=project_list(),
+                               tasks=q("SELECT DISTINCT name FROM tasks ORDER BY name"),
+                               billing_state=invoicing.billing_state)
+
+    @app.route("/entries/new", methods=["POST"])
+    def entry_new():
+        tid = num("task_id", cast=int)
+        get_or_404("SELECT id FROM tasks WHERE id = ?", tid)
+        secs = _entry_seconds()
+        ex("INSERT INTO time_entries(task_id, entry_date, start_time, end_time, seconds, notes) VALUES (?,?,?,?,?,?)",
+           (tid, form("entry_date", today().isoformat()), form("start_time"), form("end_time"), secs, form("notes")))
+        flash("Time entry added.", "ok")
+        return back(url_for("task_view", tid=tid))
+
+    def _entry_seconds(current=0):
+        total = form("total")
+        if total:
+            try:
+                return max(0, parse_hm(total))
+            except ValueError:
+                flash("Couldn't read the total time; use h:mm like 1:30.", "err")
+                return current
+        st, en = form("start_time"), form("end_time")
+        if st and en:
+            sh, sm = map(int, st.split(":")[:2])
+            eh, em = map(int, en.split(":")[:2])
+            d = (eh * 60 + em) - (sh * 60 + sm)
+            return (d if d >= 0 else d + 24 * 60) * 60
+        return current
+
+    @app.route("/entries/<int:eid>", methods=["GET", "POST"])
+    def entry_edit(eid):
+        e = get_or_404("""SELECT e.*, k.name AS task_name, k.project_id, p.name AS project_name,
+                                 i.number AS invoice_number, i.status AS invoice_status
+                          FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
+                          LEFT JOIN invoices i ON i.id = e.invoice_id WHERE e.id = ?""", eid)
+        if request.method == "POST":
+            if request.form.get("delete"):
+                ex("DELETE FROM time_entries WHERE id = ?", (eid,))
+                flash("Time entry deleted.", "ok")
+                return back(url_for("task_view", tid=e["task_id"]))
+            if e["invoice_status"] in ("sent", "paid") and not request.form.get("confirm_locked"):
+                flash("This entry is on a sent or paid invoice. Tick the box to confirm you want to change it.", "err")
+                return redirect(url_for("entry_edit", eid=eid, back=request.form.get("back")))
+            adj = request.form.get("adjust", type=int)
+            if adj in (-60, -30, -15, 15, 30, 60):
+                ex("UPDATE time_entries SET seconds = MAX(0, seconds + ?) WHERE id = ?", (adj * 60, eid))
+                return redirect(url_for("entry_edit", eid=eid, back=request.form.get("back")))
+            task_id = num("task_id", e["task_id"], int)
+            ex("""UPDATE time_entries SET task_id=?, entry_date=?, start_time=?, end_time=?, seconds=?, notes=? WHERE id=?""",
+               (task_id, form("entry_date", e["entry_date"]), form("start_time"), form("end_time"),
+                _entry_seconds(e["seconds"]), form("notes"), eid))
+            flash("Time entry saved.", "ok")
+            return back(url_for("task_view", tid=task_id))
+        tasks = q("SELECT id, name FROM tasks WHERE project_id = ? ORDER BY name", (e["project_id"],))
+        return render_template("entry_form.html", e=e, tasks=tasks,
+                               state=invoicing.billing_state(e["invoice_id"], e["invoice_status"]))
+
+    # -------------------------------------------------------------- invoices
+    @app.route("/invoices")
+    def invoices():
+        a = request.args
+        sql = """SELECT i.*, c.name AS client_name, c.number AS client_number, p.name AS project_name, p.is_test
+                 FROM invoices i LEFT JOIN clients c ON c.id = i.client_id LEFT JOIN projects p ON p.id = i.project_id
+                 WHERE 1=1"""
+        args = []
+        for key, col in (("client_number", "c.number"), ("client_name", "c.name"), ("project", "p.name")):
+            if a.get(key):
+                sql += f" AND {col} LIKE ?"
+                args.append(f"%{a[key].strip()}%")
+        if a.get("status"):
+            sql += " AND i.status = ?"
+            args.append(a["status"])
+        rows = q(sql + " ORDER BY i.invoice_date DESC, i.id DESC", args)
+        tot = {r["id"]: invoicing.totals(r["id"])["total"] for r in rows}
+        return render_template("invoices.html", rows=rows, tot=tot, a=a)
+
+    @app.route("/invoices/new", methods=["GET", "POST"])
+    def invoice_new():
+        projects = project_list()
+        pid = request.values.get("project_id", type=int) or (projects[0]["id"] if projects else None)
+        if request.method == "POST" and request.form.get("create"):
+            entry_ids = [int(x) for x in request.form.getlist("entry_id")]
+            expense_ids = [int(x) for x in request.form.getlist("expense_id")]
+            p = q("SELECT * FROM projects WHERE id = ?", (pid,), one=True)
+            fee = num("fixed_fee") if request.form.get("include_fee") else None
+            if not entry_ids and not expense_ids and not fee:
+                flash("Pick at least one time entry, expense or fee to invoice.", "err")
+            else:
+                inv_id = invoicing.create_invoice(pid, entry_ids, expense_ids, form("invoice_date"),
+                                                  form("due_date"), fixed_fee=fee,
+                                                  fee_label=form("fee_label") or "Fee", number=form("number"))
+                flash("Invoice created. Time and expenses on it are now marked billed.", "ok")
+                return redirect(url_for("invoice_view", iid=inv_id))
+        f = {"date_from": request.values.get("date_from") or None, "date_to": request.values.get("date_to") or None,
+             "task_ids": [int(x) for x in request.values.getlist("task_id") if x]}
+        entries = invoicing.unbilled_entries(pid, f["date_from"], f["date_to"], f["task_ids"]) if pid else []
+        expenses = invoicing.unbilled_expenses(pid) if pid else []
+        p = q("""SELECT p.*, c.due_days, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id = p.client_id
+                 WHERE p.id = ?""", (pid,), one=True) if pid else None
+        tasks = q("SELECT id, name FROM tasks WHERE project_id = ? ORDER BY name", (pid,)) if pid else []
+        due = (today() + timedelta(days=(p["due_days"] if p and p["due_days"] is not None else 14))).isoformat()
+        return render_template("invoice_new.html", projects=projects, pid=pid, p=p, entries=entries, expenses=expenses,
+                               tasks=tasks, f=f, today=today().isoformat(), due=due,
+                               number=invoicing.next_invoice_number(pid) if pid else "")
+
+    def _invoice_bundle(iid):
+        inv = get_or_404("SELECT * FROM invoices WHERE id = ?", iid)
+        client = q("SELECT * FROM clients WHERE id = ?", (inv["client_id"],), one=True) if inv["client_id"] else None
+        project = q("SELECT * FROM projects WHERE id = ?", (inv["project_id"],), one=True) if inv["project_id"] else None
+        return inv, client, project, invoicing.totals(iid)
+
+    @app.route("/invoices/<int:iid>")
+    def invoice_view(iid):
+        inv, client, project, t = _invoice_bundle(iid)
+        entries = q("""SELECT e.*, k.name AS task_name FROM time_entries e JOIN tasks k ON k.id = e.task_id
+                       WHERE e.invoice_id = ? ORDER BY e.entry_date, e.start_time""", (iid,))
+        recipients = q("""SELECT * FROM contacts WHERE client_id = ? AND receive_invoices = 1""",
+                       (inv["client_id"],)) if inv["client_id"] else []
+        from urllib.parse import quote
+        mailto = None
+        if recipients:
+            me = settings()
+            subject = f"Invoice {inv['number']}" + (f" - {inv['period_label']}" if inv["period_label"] else "")
+            body = (f"Hello,\n\nPlease find attached invoice {inv['number']} for {money(t['total'])}, "
+                    f"due {long_date(inv['due_date'])}.\n\nThank you,\n{me.get('my_name') or ''}")
+            mailto = ("mailto:" + ",".join(quote(r["invoice_email"]) for r in recipients if r["invoice_email"])
+                      + f"?subject={quote(subject)}&body={quote(body)}")
+        return render_template("invoice_view.html", inv=inv, client=client, project=project, t=t, entries=entries,
+                               recipients=recipients, mailto=mailto, edit=request.args.get("edit") == "1",
+                               today=today().isoformat())
+
+    @app.route("/invoices/<int:iid>/print")
+    def invoice_print(iid):
+        inv, client, project, t = _invoice_bundle(iid)
+        return render_template("invoice_print.html", inv=inv, client=client, project=project, t=t)
+
+    @app.route("/invoices/<int:iid>/edit", methods=["POST"])
+    def invoice_edit(iid):
+        inv = get_or_404("SELECT * FROM invoices WHERE id = ?", iid)
+        db = get_db()
+        db.execute("UPDATE invoices SET number=?, invoice_date=?, due_date=?, period_label=?, terms=?, notes=? WHERE id=?",
+                   (form("number", inv["number"]), form("invoice_date", inv["invoice_date"]), form("due_date"),
+                    form("period_label"), form("terms"), form("notes"), iid))
+        ids = request.form.getlist("line_id")
+        descs = request.form.getlist("line_desc")
+        qtys = request.form.getlist("line_qty")
+        prices = request.form.getlist("line_price")
+        kinds = request.form.getlist("line_kind")
+        removes = set(request.form.getlist("line_remove"))
+        for i, lid in enumerate(ids):
+            def fnum(v):
+                v = (v or "").strip().replace("$", "").replace(",", "")
+                return float(v) if v else None
+            if lid and lid in removes:
+                line = db.execute("SELECT * FROM invoice_lines WHERE id = ?", (lid,)).fetchone()
+                if line and line["kind"] == "time":
+                    db.execute("""UPDATE time_entries SET invoice_id = NULL, invoice_line_id = NULL
+                                  WHERE invoice_id = ? AND invoice_line_id = ?""", (iid, lid))
+                if line and line["expense_id"]:
+                    db.execute("UPDATE expenses SET invoice_id = NULL WHERE id = ?", (line["expense_id"],))
+                db.execute("DELETE FROM invoice_lines WHERE id = ?", (lid,))
+            elif lid:
+                db.execute("UPDATE invoice_lines SET description=?, qty=?, unit_price=?, position=? WHERE id=? AND invoice_id=?",
+                           (descs[i], fnum(qtys[i]), fnum(prices[i]) or 0, i, lid, iid))
+            elif descs[i].strip():
+                db.execute("""INSERT INTO invoice_lines(invoice_id, kind, description, qty, unit_price, position)
+                              VALUES (?,?,?,?,?,?)""",
+                           (iid, kinds[i] if kinds[i] in ("other", "expense") else "other", descs[i].strip(),
+                            fnum(qtys[i]), fnum(prices[i]) or 0, i))
+        db.commit()
+        flash("Invoice saved.", "ok")
+        return redirect(url_for("invoice_view", iid=iid))
+
+    @app.route("/invoices/<int:iid>/status", methods=["POST"])
+    def invoice_status(iid):
+        status = form("status")
+        if status == "cancelled":
+            flash("Invoice cancelled. Its time and expenses are unbilled again.", "ok")
+        invoicing.set_status(iid, status, paid_date=form("paid_date"), paid_amount=num("paid_amount"),
+                             method=form("payment_method"))
+        return back(url_for("invoice_view", iid=iid))
+
+    @app.route("/invoices/<int:iid>/delete", methods=["POST"])
+    def invoice_delete(iid):
+        invoicing.delete_invoice(iid)
+        flash("Invoice deleted. Its time and expenses are unbilled again.", "ok")
+        return redirect(url_for("invoices"))
+
+    def _filename(inv, client, ext):
+        name = (client["name"] if client else "Invoice").replace("/", "-")
+        return f"Invoice {inv['number']} - {name}.{ext}"
+
+    @app.route("/invoices/<int:iid>/xlsx")
+    def invoice_xlsx(iid):
+        inv, client, project, t = _invoice_bundle(iid)
+        data = to_xlsx(inv, client, project, settings(), t)
+        return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{_filename(inv, client, "xlsx")}"'})
+
+    @app.route("/invoices/<int:iid>/pdf")
+    def invoice_pdf(iid):
+        inv, client, project, t = _invoice_bundle(iid)
+        data = to_pdf(inv, client, project, settings(), t)
+        disp = "inline" if request.args.get("inline") else "attachment"
+        return Response(data, mimetype="application/pdf",
+                        headers={"Content-Disposition": f'{disp}; filename="{_filename(inv, client, "pdf")}"'})
+
+    @app.route("/reports")
+    def reports():
+        year = request.args.get("year", type=int) or today().year
+        y = str(year)
+        hours_rows = q("""SELECT c.name AS client, strftime('%m', e.entry_date) AS m, SUM(e.seconds) AS secs
+                          FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
+                          LEFT JOIN clients c ON c.id = p.client_id
+                          WHERE strftime('%Y', e.entry_date) = ? AND p.is_test = 0 AND k.billable = 1
+                          GROUP BY client, m""", (y,))
+        invs = q("""SELECT i.*, c.name AS client FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+                    LEFT JOIN projects p ON p.id = i.project_id
+                    WHERE i.status != 'cancelled' AND COALESCE(p.is_test, 0) = 0
+                      AND (strftime('%Y', i.invoice_date) = ? OR strftime('%Y', i.paid_date) = ?)""", (y, y))
+        exps = q("""SELECT c.name AS client, strftime('%m', x.expense_date) AS m, SUM(x.amount) AS amt
+                    FROM expenses x JOIN projects p ON p.id = x.project_id LEFT JOIN clients c ON c.id = p.client_id
+                    WHERE strftime('%Y', x.expense_date) = ? AND p.is_test = 0 GROUP BY client, m""", (y,))
+        months = [date(year, m, 1).strftime("%b") for m in range(1, 13)]
+        table = {}
+
+        def row(client):
+            return table.setdefault(client or "No client", {k: [0.0] * 12 for k in ("hours", "invoiced", "paid", "expenses")})
+        for r in hours_rows:
+            row(r["client"])["hours"][int(r["m"]) - 1] += r["secs"] / 3600
+        for i in invs:
+            tot = invoicing.totals(i["id"])["total"]
+            if i["invoice_date"][:4] == y:
+                row(i["client"])["invoiced"][int(i["invoice_date"][5:7]) - 1] += tot
+            if i["status"] == "paid" and (i["paid_date"] or "")[:4] == y:
+                row(i["client"])["paid"][int(i["paid_date"][5:7]) - 1] += i["paid_amount"] if i["paid_amount"] is not None else tot
+        for r in exps:
+            row(r["client"])["expenses"][int(r["m"]) - 1] += r["amt"]
+        if request.args.get("format") == "csv":
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["Client", "Measure", *months, "Total"])
+            for client, d in sorted(table.items()):
+                for k, vals in d.items():
+                    w.writerow([client, k, *[round(v, 2) for v in vals], round(sum(vals), 2)])
+            return Response(buf.getvalue(), mimetype="text/csv",
+                            headers={"Content-Disposition": f"attachment; filename=summary-{year}.csv"})
+        return render_template("reports.html", year=year, months=months, table=sorted(table.items()))
+
+    @app.route("/export/all.xlsx")
+    def export_all():
+        """Every table in one Excel workbook, one sheet per table."""
+        from openpyxl import Workbook
+        wb = Workbook()
+        wb.remove(wb.active)
+        for tbl in ["clients", "contacts", "contact_phones", "contact_emails", "projects", "tasks", "time_entries",
+                    "expenses", "invoices", "invoice_lines"]:
+            ws = wb.create_sheet(tbl)
+            cur = get_db().execute(f"SELECT * FROM {tbl}")
+            ws.append([d[0] for d in cur.description])
+            for r in cur.fetchall():
+                ws.append(list(r))
+        buf = io.BytesIO()
+        wb.save(buf)
+        return Response(buf.getvalue(), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f"attachment; filename=timetracker-export-{today().isoformat()}.xlsx"})
+
+    @app.errorhandler(404)
+    def not_found(_e):
+        return render_template("message.html", title="Not found", text="That page or record doesn't exist."), 404
+
+    return app

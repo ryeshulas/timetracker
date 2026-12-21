@@ -1,0 +1,53 @@
+{% extends "base.html" %}{% block body %}
+<div class="muted"><a href="/projects/{{ t.project_id }}">{{ t.project_name }}</a> ›</div>
+<h1>{{ t.name }} <span class="badge">{{ dict(TASK_STATUSES)[t.status] }}</span></h1>
+<div class="split">
+<div>
+  <div class="card">
+    <div class="row" style="align-items:center;gap:16px">
+      <div class="bigclock" {% if timer %}data-elapsed="{{ timer.elapsed }}" data-running="{{ 1 if timer.running else 0 }}"{% endif %}>{{ (timer.elapsed if timer else 0)|hms }}</div>
+      <div>{% with task_id=t.id, tm=timer, hide_clock=True %}{% include "_timer_controls.html" %}{% endwith %}
+        {% if timer %}<button class="sm danger" data-timer="discard" data-task="{{ t.id }}" title="Throw away this timer without saving">Discard</button>{% endif %}</div>
+    </div>
+    <div class="muted" style="margin-top:6px">Total recorded: <b>{{ total|hm }}</b> ({{ total|hours }} h){% if t.hourly_rate %} · {{ (total/3600*t.hourly_rate)|money }}{% endif %}</div>
+  </div>
+
+  <h2>Time entries</h2>
+  <table><thead><tr><th>Date</th><th>Start</th><th>End</th><th class="num">Total</th><th>Billing</th><th>Notes</th><th></th></tr></thead><tbody>
+  {% for e in entries %}{% set st = '' if not e.invoice_id else ('paid' if e.invoice_status=='paid' else 'billed') %}
+  <tr><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td>
+  <td>{% if st %}<a href="/invoices/{{ e.invoice_id }}"><span class="badge {{ st }}">{{ st }} #{{ e.invoice_number }}</span></a>{% endif %}</td>
+  <td class="muted">{{ e.notes or '' }}</td><td><a class="btn sm" href="/entries/{{ e.id }}?back=/tasks/{{ t.id }}">Edit</a></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No time recorded yet.</td></tr>{% endfor %}
+  </tbody></table>
+
+  <form method="post" action="/entries/new" class="card" style="margin-top:12px">
+    <b>Add time manually</b>
+    <input type="hidden" name="task_id" value="{{ t.id }}"><input type="hidden" name="back" value="/tasks/{{ t.id }}">
+    <div class="row" style="margin-top:6px">
+      <div style="width:150px"><label>Date</label><input type="date" name="entry_date" value="{{ today }}"></div>
+      <div style="width:110px"><label>Start</label><input type="time" name="start_time"></div>
+      <div style="width:110px"><label>End</label><input type="time" name="end_time"></div>
+      <div style="width:110px"><label>or Total (h:mm)</label><input name="total" placeholder="1:30"></div>
+      <div class="field"><label>Notes</label><input name="notes"></div>
+      <button class="primary">Add</button>
+    </div>
+  </form>
+</div>
+<div>
+  <form method="post" class="card">
+    <label>Name</label><input name="name" value="{{ t.name }}" required>
+    <label style="margin-top:8px">Description</label><textarea name="description" rows="3">{{ t.description or '' }}</textarea>
+    <div class="row" style="margin-top:8px">
+      <div class="field"><label>Start date</label><input type="date" name="start_date" value="{{ t.start_date or '' }}"></div>
+      <div class="field"><label>End date (optional)</label><input type="date" name="end_date" value="{{ t.end_date or '' }}"></div>
+    </div>
+    <label style="margin-top:8px">Status</label><select name="status">{% for k,l in TASK_STATUSES %}<option value="{{ k }}" {{ 'selected' if t.status==k }}>{{ l }}</option>{% endfor %}</select>
+    <label class="inline" style="margin-top:8px"><input type="checkbox" name="billable" {{ 'checked' if t.billable }}> Billable (unticked = tracked but never invoiced)</label>
+    <label style="margin-top:8px">Task notes</label><textarea name="notes" rows="6">{{ t.notes or '' }}</textarea>
+    <p><button class="primary">Save task</button></p>
+  </form>
+  <form method="post" action="/tasks/{{ t.id }}/delete" data-confirm="Click again to delete task and its time"><button class="danger">Delete task</button></form>
+</div>
+</div>
+{% endblock %}
