@@ -241,6 +241,6 @@ function projCalc(d){
   const d = e.target.closest('details.projection'); if(d) projCalc(d);
 }));
 document.querySelectorAll('details.projection').forEach(d => {
-  try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid); if(saved){ d.querySelector('.proj-extra').value = saved; d.open = true; } } catch(_) {}
+  try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid); if(saved){ d.querySelector('.proj-extra').value = saved; } } catch(_) {}
   projCalc(d);
 });
