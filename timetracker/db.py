@@ -153,6 +153,16 @@ CREATE TABLE IF NOT EXISTS timers (
     adjust_seconds INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS payment_notices (
+    id INTEGER PRIMARY KEY,
+    message_id TEXT UNIQUE,
+    received_at TEXT, subject TEXT, payer TEXT, amount REAL,
+    invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL,
+    status TEXT,          -- matched / review / confirmed / dismissed
+    detail TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS email_log (
     id INTEGER PRIMARY KEY,
     invoice_id INTEGER REFERENCES invoices(id) ON DELETE CASCADE,
@@ -206,6 +216,7 @@ DEFAULT_SETTINGS = {
                    "Please let me know if you have any questions.\n\nThank you,\n{my_name}"),
     "email_signature": "",
     "email_bcc_me": "0",
+    "billpay_enabled": "0",
 }
 
 

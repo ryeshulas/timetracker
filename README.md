@@ -86,6 +86,18 @@ subject and message for you to check. Sending attaches the PDF, marks a Created 
 on the invoice. The default subject, message and signature are set in Settings. Another mail provider works too:
 set `SMTP_HOST` and `SMTP_PORT`.
 
+## BILL (bill.com) payments
+
+If clients pay you through BILL, turn on **Settings > BILL payments**. Every 2 hours the app reads BILL's
+payment notices ("Your payment from ... is on its way!") from your Gmail inbox over IMAP, using the same
+`SMTP_USER` / `SMTP_PASSWORD` app password. Emails are only read (never changed or marked read).
+
+- A notice that contains an open invoice's number **and** its total marks that invoice Paid (date = email date,
+  method = BILL).
+- Anything less certain shows on the dashboard under "BILL payments to confirm".
+- **Check now** in Settings runs it immediately. IMAP must be enabled in Gmail. `IMAP_HOST` and `BILLPAY_FROM`
+  can be overridden in `.env` for other providers.
+
 ## Files
 
 Projects (Files tab), tasks and invoices each have a Files section for uploads (up to 100 MB each).

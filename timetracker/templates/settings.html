@@ -41,6 +41,19 @@ SMTP_FROM_NAME=Your Name</pre></li>
 </ol>
 {% endif %}
 </div>
+<div class="card"><h2 style="margin-top:0">BILL payments</h2>
+<p>When a client pays you through BILL (bill.com), BILL emails you a payment notice. With this on, the app reads those notices from your Gmail every 2 hours, using the same app password. If a notice has an invoice's number and amount, that invoice is marked Paid with the date and "BILL" as the method. Anything less certain waits on the dashboard for you to confirm. Your emails are only read, never changed or marked as read.</p>
+{% if not mail_ok %}<p class="muted">Set up email sending above first; this uses the same settings. IMAP must be on in Gmail (Settings › See all settings › Forwarding and POP/IMAP).</p>
+{% else %}
+<form method="post" action="/billpay/settings" class="row" style="align-items:center"><label class="inline"><input type="checkbox" name="enabled" value="1" {{ 'checked' if s.billpay_enabled == '1' }} onchange="this.form.submit()"> Check for BILL payments automatically</label></form>
+<form method="post" action="/billpay/check" style="margin-top:8px"><input type="hidden" name="back" value="/settings"><button>Check now</button>
+  <span class="muted" style="font-size:12px">Last checked: {{ s.billpay_last_check or 'never' }}. Looks at the last 45 days.</span></form>
+{% if notices %}<table style="margin-top:10px"><thead><tr><th>Received</th><th>Email</th><th class="num">Amount</th><th>Result</th></tr></thead><tbody>
+{% for n in notices %}<tr><td>{{ n.received_at|shortdate }}</td><td>{{ n.subject }}</td><td class="num">{{ n.amount|money if n.amount is not none else '' }}</td>
+<td>{% if n.status in ('matched','confirmed') %}<span class="badge paid">{{ n.status }}</span> {% if n.invoice_id %}<a href="/invoices/{{ n.invoice_id }}">#{{ n.invoice_number }}</a>{% endif %}{% elif n.status == 'review' %}<span class="badge sent">to confirm</span>{% else %}<span class="badge">{{ n.status }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+{% endif %}
+</div>
 <div class="card"><h2 style="margin-top:0">Backup</h2>
 <p>All your data is in one database file. The app also saves a backup copy each day and keeps the last 30 in the <code>backups</code> folder next to it.</p>
 <p><a class="btn" href="/backup">Download a backup copy</a> <a class="btn" href="/export/all.xlsx">Export all data to Excel</a> <a class="btn" href="/import">Import from another app</a></p></div>

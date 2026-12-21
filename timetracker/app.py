@@ -5,14 +5,14 @@ import io
 import os
 import secrets
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import wraps
 
 from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template, request,
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import attachments, importer, invoicing, mailer, recurrence, timers
+from . import attachments, billpay, importer, invoicing, mailer, recurrence, timers
 from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
 from .exports import to_pdf, to_xlsx
 from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
@@ -95,6 +95,69 @@ def create_app():
         if made:
             flash(f"{len(made)} invoice(s) were created automatically and are waiting for your review.", "ok")
         _nightly_backup()
+        _billpay_tick()
+
+    billpay_state = {"running": False}
+
+    def _billpay_tick():
+        """Every 2 hours, look for BILL payment emails in the background (when turned on in Settings)."""
+        s = settings()
+        if s.get("billpay_enabled") != "1" or not mailer.configured() or billpay_state["running"]:
+            return
+        last = s.get("billpay_last_check") or ""
+        if last and last > (datetime.now() - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M"):
+            return
+        import threading
+
+        def work():
+            try:
+                with app.app_context():
+                    billpay.fetch()
+            except Exception as e:  # noqa: BLE001 - keep the app running; the next check retries
+                app.logger.warning("BILL payment check failed: %s", e)
+                with app.app_context():
+                    ex("INSERT OR REPLACE INTO settings(key, value) VALUES ('billpay_last_check', ?)",
+                       (datetime.now().strftime("%Y-%m-%d %H:%M") + " (failed: " + billpay.friendly_error(e)[:80] + ")",))
+            finally:
+                billpay_state["running"] = False
+        billpay_state["running"] = True
+        threading.Thread(target=work, daemon=True).start()
+
+    @app.route("/billpay/check", methods=["POST"])
+    def billpay_check():
+        try:
+            res = billpay.fetch()
+            flash("Checked your email for BILL payments: " + ("; ".join(res) if res else "nothing new") + ".", "ok")
+        except Exception as e:  # noqa: BLE001
+            flash("Couldn't check for BILL payments: " + billpay.friendly_error(e), "err")
+        return back(url_for("settings_page"))
+
+    @app.route("/billpay/settings", methods=["POST"])
+    def billpay_settings():
+        ex("INSERT OR REPLACE INTO settings(key, value) VALUES ('billpay_enabled', ?)",
+           ("1" if request.form.get("enabled") else "0",))
+        flash("BILL payment checking " + ("turned on." if request.form.get("enabled") else "turned off."), "ok")
+        return redirect(url_for("settings_page"))
+
+    @app.route("/billpay/<int:nid>/confirm", methods=["POST"])
+    def billpay_confirm(nid):
+        n = get_or_404("SELECT * FROM payment_notices WHERE id = ?", nid)
+        iid = num("invoice_id", cast=int)
+        if not iid:
+            flash("Pick the invoice this payment is for.", "err")
+            return back(url_for("dashboard"))
+        invoicing.set_status(iid, "paid", paid_date=n["received_at"], paid_amount=num("amount", n["amount"]),
+                             method="BILL")
+        ex("UPDATE payment_notices SET status = 'confirmed', invoice_id = ? WHERE id = ?", (iid, nid))
+        inv = q("SELECT number FROM invoices WHERE id = ?", (iid,), one=True)
+        flash(f"Invoice #{inv['number']} marked paid.", "ok")
+        return back(url_for("dashboard"))
+
+    @app.route("/billpay/<int:nid>/dismiss", methods=["POST"])
+    def billpay_dismiss(nid):
+        ex("UPDATE payment_notices SET status = 'dismissed' WHERE id = ?", (nid,))
+        flash("Payment notice dismissed.", "ok")
+        return back(url_for("dashboard"))
 
     def _nightly_backup():
         """Keep one backup copy of the database per day, for 30 days."""
@@ -279,6 +342,10 @@ def create_app():
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
                                state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
+                               notices=billpay.pending(),
+                               open_invoices=q("""SELECT i.id, i.number, c.name AS client_name FROM invoices i
+                                                  LEFT JOIN clients c ON c.id = i.client_id
+                                                  WHERE i.status IN ('created','sent') ORDER BY i.invoice_date"""),
                                inv_total=lambda i: invoicing.totals(i)["total"])
 
     # -------------------------------------------------------------- settings
@@ -299,7 +366,8 @@ def create_app():
                        (generate_password_hash(pw),))
             flash("Settings saved.", "ok")
             return redirect(url_for("settings_page"))
-        return render_template("settings.html", s=settings(), mail=mailer.config(), mail_ok=mailer.configured())
+        return render_template("settings.html", s=settings(), mail=mailer.config(), mail_ok=mailer.configured(),
+                               notices=billpay.recent())
 
     @app.route("/settings/test-email", methods=["POST"])
     def settings_test_email():

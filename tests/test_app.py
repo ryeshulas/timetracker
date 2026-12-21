@@ -627,3 +627,93 @@ def test_dashboard_shows_sent_unpaid_invoices(client):
     assert "Invoiced, not paid yet" in page and "November &#39;26" in page and "#010" in page and "$300.00" in page
     client.post("/invoices/1/status", data={"status": "paid"})
     assert "Invoiced, not paid yet" not in client.get("/").data.decode()
+
+
+def _bill_email(number, amount, mid, subject=None, date="Tue, 15 Dec 2026 09:30:00 -0800", sender="Bill.com Operations <hq@bill.com>"):
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["From"], m["To"], m["Date"], m["Message-ID"] = sender, "me@mycompany.com", date, mid
+    m["Subject"] = subject or "Your payment from Acme LLC is on its way!"
+    m.set_content("Dear Test Person, Acme LLC has paid the invoices below.")
+    m.add_alternative(f"""<html><body><p>Dear Test Person,</p><p>Acme LLC has paid the following invoices by ePayment on 12/15/2026.
+      Expected delivery: 12/18/2026.</p><table><tr><th>Invoice#</th><th>Due Date</th><th>Amount Due</th><th>Amount Paid</th></tr>
+      <tr><td>{number}</td><td>12/09/2026</td><td>${amount}</td><td>${amount}</td></tr></table>
+      <p>Total Payment Amount: ${amount}</p></body></html>""", subtype="html")
+    return m.as_bytes()
+
+
+def test_billpay_matches_payment_emails(client, monkeypatch):
+    from timetracker import billpay
+    make_project(client)  # invoice numbers start at 010
+    for d in ("2026-11-03", "2026-11-04"):
+        client.post("/entries/new", data={"task_id": "1", "entry_date": d, "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["2"], "invoice_date": "2026-12-05"})
+    with client.app.app_context():
+        from timetracker.db import q
+        # exact: number 010 and $300.00 -> paid on the email date by BILL
+        assert billpay.handle_message(_bill_email("010", "300.00", "<a@bill>")) == "#010 paid"
+        i = q("SELECT * FROM invoices WHERE number = '010'", one=True)
+        assert (i["status"], i["paid_date"], i["paid_amount"], i["payment_method"]) == ("paid", "2026-12-15", 300.0, "BILL")
+        assert billpay.handle_message(_bill_email("010", "300.00", "<a@bill>")) is None  # same email only once
+        # number right, amount different (short payment) -> waits for review
+        assert billpay.handle_message(_bill_email("011", "250.00", "<b@bill>")) == "needs review"
+        assert q("SELECT status FROM invoices WHERE number = '011'", one=True)[0] == "sent" or \
+            q("SELECT status FROM invoices WHERE number = '011'", one=True)[0] == "created"
+        # '9' inside dates and amounts must not count as invoice #009
+        assert not billpay._number_in("009", "Due 12/09/2026 amount $1,009.00 ref 90091")
+        assert billpay._number_in("009", "Invoice# 009 paid") and billpay._number_in("009", "invoice #9.")
+        # not from BILL, or not a payment -> ignored
+        assert billpay.handle_message(_bill_email("011", "300.00", "<c@x>", sender="someone@else.com")) is None
+        assert billpay.handle_message(_bill_email("011", "300.00", "<d@bill>", subject="Update your BILL profile")) is None
+    page = client.get("/").data.decode()
+    assert "BILL payments to confirm" in page and "#011" in page
+    with client.app.app_context():
+        from timetracker.db import q
+        nid = q("SELECT id FROM payment_notices WHERE status = 'review'", one=True)[0]
+        inv = q("SELECT id FROM invoices WHERE number = '011'", one=True)[0]
+    client.post(f"/billpay/{nid}/confirm", data={"invoice_id": str(inv), "amount": "250"})
+    with client.app.app_context():
+        from timetracker.db import q
+        i = q("SELECT * FROM invoices WHERE number = '011'", one=True)
+        assert (i["status"], i["paid_amount"], i["payment_method"]) == ("paid", 250.0, "BILL")
+    assert "BILL payments to confirm" not in client.get("/").data.decode()
+
+
+def test_billpay_fetch_reads_mailbox_without_changing_it(client, monkeypatch):
+    from timetracker import billpay
+    monkeypatch.setenv("SMTP_USER", "me@mycompany.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "abcd efgh")
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
+    msgs = {b"1": _bill_email("010", "300.00", "<z@bill>")}
+    calls = []
+
+    class FakeIMAP:
+        def __init__(self, host, port, timeout=None):
+            calls.append(("connect", host, port))
+
+        def login(self, u, p):
+            calls.append(("login", u, p))
+
+        def select(self, box, readonly=False):
+            calls.append(("select", box, readonly))
+
+        def search(self, charset, *crit):
+            calls.append(("search",) + crit)
+            return "OK", [b" ".join(msgs)]
+
+        def fetch(self, num, what):
+            calls.append(("fetch", what))
+            return "OK", [(b"1 (BODY[] {n})", msgs[num]), b")"]
+
+        def logout(self):
+            pass
+    monkeypatch.setattr(billpay.imaplib, "IMAP4_SSL", FakeIMAP)
+    r = client.post("/billpay/check", data={"back": "/settings"}, follow_redirects=True).data.decode()
+    assert "#010 paid" in r
+    assert ("connect", "imap.gmail.com", 993) in calls and ("login", "me@mycompany.com", "abcdefgh") in calls
+    assert ("select", "INBOX", True) in calls and ("fetch", "(BODY.PEEK[])") in calls
+    assert any(c[0] == "search" and '"bill.com"' in c for c in calls)
+    assert "Last checked: 20" in client.get("/settings").data.decode()
