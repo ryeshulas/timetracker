@@ -209,3 +209,17 @@ document.addEventListener('click', e => {
   f.querySelector('[name=date_to]').value = b.dataset.rangeTo;
   f.submit();
 });
+// phone menu
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-menu]'); if(!b) return;
+  const h = b.closest('header'); const open = h.classList.toggle('open');
+  b.setAttribute('aria-expanded', open ? 'true' : 'false'); b.textContent = open ? '✕' : '☰';
+});
+// phones and tablets can't drag cards: a small "Move" list on each card does the same
+document.addEventListener('change', async e => {
+  const sel = e.target.closest('[data-move]'); if(!sel) return;
+  sel.disabled = true;
+  const r = await fetch(`/tasks/${sel.dataset.move}/move`, {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({status: sel.value, order: []})});
+  if(r.ok) window.location.reload(); else { sel.disabled = false; sel.style.borderColor = '#b42318'; sel.title = 'Could not move the task. Try again.'; }
+});

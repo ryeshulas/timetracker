@@ -120,3 +120,72 @@ tfoot td{font-weight:700;background:#fafbfc}
 .kcard .recur{color:#7c3aed;font-weight:700;font-size:15px;cursor:help}
 .showdone{font-size:12px;color:var(--muted);margin:-4px 4px 8px}
 .quickrange{display:flex;gap:4px}.quickrange button{white-space:nowrap}
+
+/* ---------- header menu wrapper (desktop: inline) ---------- */
+header.top .menu{display:contents}
+header.top .menubtn{display:none}
+
+/* ---------- tablet ---------- */
+@media (max-width:1000px){
+  .tiles{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+  main table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+}
+
+/* ---------- phone ---------- */
+@media (max-width:700px){
+  body{font-size:15px}
+  main{padding:12px 10px}
+  h1{font-size:20px}
+  .timerbar{padding:6px 10px}
+  .tchip{flex-wrap:wrap;border-radius:12px;width:100%}
+  /* touch-friendly controls; 16px inputs stop iPhone zooming in */
+  input,select,textarea{font-size:16px;padding:8px 10px}
+  .btn,button{padding:8px 14px}
+  .btn.sm,button.sm{padding:5px 10px;font-size:13px}
+  .adj button{padding:4px 8px;font-size:12px}
+  /* fields stack instead of squeezing */
+  .row>div[style*="width"],.row>.field{width:auto!important;flex:1 1 140px;min-width:0}
+  .grid{grid-template-columns:1fr}
+  .grid>div>label:first-child{white-space:normal}
+  .tiles{grid-template-columns:1fr}
+  .tiles .card td{white-space:normal}
+  .card{padding:12px}
+  .tabpanel{padding:10px}
+  .ftabs{padding-left:0}
+  .ftabs a{padding:8px 11px 7px;font-size:14px}
+  .ftabs .tools{margin-left:0;width:100%;padding:6px 0;flex-wrap:wrap}
+  /* wide tables scroll sideways inside the page instead of stretching it */
+  main table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  main table td,main table th{white-space:nowrap}
+  main table td input,main table td select{min-width:110px}
+  .board{gap:10px}
+  .col{min-height:0}
+  .kcard{cursor:default}
+  .split{gap:10px}
+  .bigclock{font-size:28px}
+  .inv-sheet{padding:16px 14px}
+  .inv-sheet .head{flex-direction:column;gap:10px}
+  .inv-sheet .title{font-size:32px}
+  .checkdrop-list{max-height:50vh}
+  .hide-phone{display:none!important}
+}
+.touch-move{display:none;width:auto;font-size:13px;padding:4px 6px}
+@media (hover:none),(max-width:700px){.touch-move{display:inline-block}}
+.split>div{min-width:0}
+.split{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+@media (max-width:900px){.split{grid-template-columns:minmax(0,1fr)}}
+
+/* menu button on tablets and phones */
+@media (max-width:1000px){
+  header.top{height:auto;min-height:50px;flex-wrap:wrap;padding:6px 12px;overflow:visible}
+  header.top .menubtn{display:block;margin-left:auto;background:none;border:1px solid rgba(255,255,255,.35);color:#fff;font-size:20px;line-height:1;padding:6px 11px}
+  header.top .menu{display:none;flex-basis:100%;flex-direction:column;gap:2px;padding:6px 0 10px}
+  header.top.open .menu{display:flex}
+  header.top nav{display:flex;flex-direction:column}
+  header.top nav a{padding:11px 10px;font-size:16px}
+  header.top .spacer{display:none}
+  header.top .testtoggle{padding:10px;margin:0;font-size:15px}
+  header.top button.link{padding:10px;font-size:15px}
+}
+/* tablets keep the three Kanban columns side by side */
+@media (min-width:701px) and (max-width:900px){.board{grid-template-columns:repeat(3,minmax(0,1fr))}}

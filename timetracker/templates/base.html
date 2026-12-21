@@ -1,12 +1,19 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{% block title %}Time Tracker{% endblock %}</title>
+<link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
+<link rel="icon" type="image/png" sizes="192x192" href="{{ url_for('static', filename='icon-192.png') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
+<meta name="theme-color" content="#104862"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Time Tracker">
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}"></head>
 <body>
 {% if session.auth %}
 <header class="top">
   <a class="brand" href="/">⏱ Time Tracker</a>
   {% set ep = request.endpoint or '' %}
+  <button class="menubtn" type="button" aria-label="Menu" aria-expanded="false" data-menu>☰</button>
+  <div class="menu">
   <nav>
     <a href="/" class="{{ 'on' if ep=='dashboard' }}">Dashboard</a>
     <a href="/projects" class="{{ 'on' if ep.startswith('project') or ep.startswith('task') }}">Projects</a>
@@ -20,6 +27,7 @@
   <form method="post" action="/prefs/show-test" style="margin:0"><input type="hidden" name="back" value="{{ request.full_path }}">
     <label class="testtoggle" title="Show test projects and their tasks, time and invoices on every screen"><input type="checkbox" name="show" value="1" {{ 'checked' if show_test }} onchange="this.form.submit()"> Show test projects</label></form>
   <form method="post" action="/logout"><button class="link">Log out</button></form>
+  </div>
 </header>
 <div class="timerbar">{% for t in active_timers %}<div class="tchip {{ 'running' if t.running else 'paused' }}">
   <a href="/tasks/{{ t.task_id }}"><b>{{ t.task_name }}</b></a><span class="muted">{{ t.project_name }}</span>

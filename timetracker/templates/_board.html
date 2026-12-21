@@ -12,7 +12,8 @@
         <div class="meta">{% if k.description %}{{ k.description|truncate(80) }}<br>{% endif %}
           Total <span class="hrs">{{ k.secs|hm }}</span> · unbilled <span class="hrs unb">{{ k.unbilled|hm }}</span>{% if k.recur_type and k.next_due %} · next {{ k.next_due|shortdate }}{% endif %}{% if k.end_date %} · due {{ k.end_date|shortdate }}{% endif %}</div>
         <div class="note {{ 'empty' if not k.notes }}" data-note-for="{{ k.id }}" title="Click to add or edit the note">{{ k.notes or '+ Add a note' }}</div>
-        <div class="acts">{% with task_id=k.id, tm=k.timer %}{% include "_timer_controls.html" %}{% endwith %}</div>
+        <div class="acts">{% with task_id=k.id, tm=k.timer %}{% include "_timer_controls.html" %}{% endwith %}
+          <select class="touch-move" data-move="{{ k.id }}" aria-label="Move to">{% for s2, l2 in TASK_STATUSES %}<option value="{{ s2 }}" {{ 'selected' if s2 == k.status }}>{{ 'Move: ' if s2 == k.status }}{{ l2 }}</option>{% endfor %}</select></div>
       </div>
     {% endfor %}
     </div>
