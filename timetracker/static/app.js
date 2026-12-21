@@ -234,13 +234,20 @@ function projCalc(d){
   d.querySelector('.proj-extra-amt').textContent = money(extraAmt);
   d.querySelector('.proj-hours').textContent = (hours + extra).toFixed(2) + ' h';
   d.querySelector('.proj-amount').textContent = money(Math.round((base + extraAmt) * 100) / 100);
-  try { const key = 'proj-extra-' + d.dataset.pid; if(input.value) localStorage.setItem(key, input.value); else localStorage.removeItem(key); } catch(_) {}
+  const sum = d.querySelector('.proj-sum');
+  if(sum) sum.textContent = (hours + extra).toFixed(2) + ' h · ' + money(Math.round((base + extraAmt) * 100) / 100);
+  try { const key = 'proj-extra-' + d.dataset.pid + '-' + d.dataset.reset; if(input.value) localStorage.setItem(key, input.value); else localStorage.removeItem(key); } catch(_) {}
 }
 ['input', 'change', 'keyup'].forEach(ev => document.addEventListener(ev, e => {
   if(!e.target.classList || !e.target.classList.contains('proj-extra')) return;
   const d = e.target.closest('details.projection'); if(d) projCalc(d);
 }));
 document.querySelectorAll('details.projection').forEach(d => {
-  try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid); if(saved){ d.querySelector('.proj-extra').value = saved; } } catch(_) {}
+  try {
+    // forget expected hours from an earlier month or from before the latest invoice was made
+    Object.keys(localStorage).filter(k => k.startsWith('proj-extra-' + d.dataset.pid + '-') && k !== 'proj-extra-' + d.dataset.pid + '-' + d.dataset.reset
+      || k === 'proj-extra-' + d.dataset.pid).forEach(k => localStorage.removeItem(k));
+  } catch(_) {}
+  try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid + '-' + d.dataset.reset); if(saved){ d.querySelector('.proj-extra').value = saved; } } catch(_) {}
   projCalc(d);
 });

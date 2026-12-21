@@ -330,7 +330,10 @@ def create_app():
         hrs = round(sum(invoicing.rounded_hours(s) for s in groups.values()), 2)
         rate = p["hourly_rate"] or 0
         fee = (p["fixed_fee"] or 0) if p["billing_cycle"] == "monthly" else 0
+        last_inv = q("SELECT MAX(id) FROM invoices WHERE project_id = ?", (p["id"],), one=True)[0] or 0
         return {"label": start.strftime("%B"), "hours": hrs, "rate": rate, "fee": fee,
+                # changes when the month changes or a new invoice is made, which clears the expected extra hours
+                "reset": f"{start.strftime('%Y-%m')}-{last_inv}",
                 "amount": round(sum(round(invoicing.rounded_hours(s) * rate, 2) for s in groups.values()) + fee, 2)}
 
     def _unpaid_invoices(pid):

@@ -771,5 +771,5 @@ def test_dashboard_month_projection(client, monkeypatch):
     client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-12-04", "total": "0:30"})  # -> 0.50 h
     client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-28", "total": "5:00"})  # other month
     page = client.get("/").data.decode()
-    assert "Project December total" in page
+    assert "Projected December total" in page
     assert 'data-hours="1.75"' in page and 'data-rate="150.0"' in page and 'data-amount="362.5"' in page  # 262.50 + 100 fee
