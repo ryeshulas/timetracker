@@ -189,3 +189,6 @@ header.top .menubtn{display:none}
 }
 /* tablets keep the three Kanban columns side by side */
 @media (min-width:701px) and (max-width:900px){.board{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.projection{margin-top:8px}
+.projection summary{cursor:pointer;color:var(--accent);font-size:13px}
+.projection-box{margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#f8fafc}

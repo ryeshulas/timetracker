@@ -223,3 +223,17 @@ document.addEventListener('change', async e => {
     body: JSON.stringify({status: sel.value, order: []})});
   if(r.ok) window.location.reload(); else { sel.disabled = false; sel.style.borderColor = '#b42318'; sel.title = 'Could not move the task. Try again.'; }
 });
+// Dashboard: project this month's total with extra hours you still expect to work (remembered per project)
+document.querySelectorAll('details.projection').forEach(d => {
+  const input = d.querySelector('.proj-extra'), key = 'proj-extra-' + d.dataset.pid;
+  const base = parseFloat(d.dataset.amount) || 0, hours = parseFloat(d.dataset.hours) || 0, rate = parseFloat(d.dataset.rate) || 0;
+  const money = v => '$' + v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const calc = () => {
+    const extra = Math.max(0, parseFloat(input.value) || 0);
+    d.querySelector('.proj-hours').textContent = (hours + extra).toFixed(2) + ' h';
+    d.querySelector('.proj-amount').textContent = money(Math.round((base + extra * rate) * 100) / 100);
+    try { if(input.value) localStorage.setItem(key, input.value); else localStorage.removeItem(key); } catch(_) {}
+  };
+  try { const saved = localStorage.getItem(key); if(saved){ input.value = saved; d.open = true; } } catch(_) {}
+  input.addEventListener('input', calc); calc();
+});

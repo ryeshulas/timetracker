@@ -304,6 +304,19 @@ def create_app():
         return back(url_for("dashboard"))
 
     # ------------------------------------------------------------- dashboard
+    def _month_projection(p):
+        """This month's unbilled time priced the way an invoice would be (per task, rounded), plus any monthly fee."""
+        start, end = month_bounds(today().year, today().month)
+        groups = {}
+        for e in invoicing.unbilled_entries(p["id"], start.isoformat(), end.isoformat()):
+            key = " ".join((e["task_name"] or "").split()).lower()
+            groups[key] = groups.get(key, 0) + e["seconds"]
+        hrs = round(sum(invoicing.rounded_hours(s) for s in groups.values()), 2)
+        rate = p["hourly_rate"] or 0
+        fee = (p["fixed_fee"] or 0) if p["billing_cycle"] == "monthly" else 0
+        return {"label": start.strftime("%B"), "hours": hrs, "rate": rate, "fee": fee,
+                "amount": round(sum(round(invoicing.rounded_hours(s) * rate, 2) for s in groups.values()) + fee, 2)}
+
     def _unpaid_invoices(pid):
         """Sent invoices that aren't paid yet, oldest first, labelled by the month they cover."""
         out = []
@@ -331,7 +344,7 @@ def create_app():
                                                     last=month_bounds(int(m["ym"][:4]), int(m["ym"][5:]))[1].isoformat())
                                                for m in months],
                             "total": sum(m["secs"] for m in months), "expenses": exp,
-                            "unpaid": _unpaid_invoices(p["id"])})
+                            "unpaid": _unpaid_invoices(p["id"]), "cur": _month_projection(p)})
         view = request.args.get("view", "board")
         pid = request.args.get("project", type=int) or (projects[0]["id"] if projects else None)
         state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")

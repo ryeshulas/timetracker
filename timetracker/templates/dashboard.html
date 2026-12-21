@@ -47,6 +47,16 @@
       <td class="num">{{ '%.2f'|format(u.hrs) }} h</td><td class="num">{{ u.total|money }}</td></tr>{% endfor %}
     {% if s.unpaid|length > 1 %}<tr><td><b>Total owed</b></td><td></td><td class="num"><b>{{ s.unpaid|sum(attribute='total')|money }}</b></td></tr>{% endif %}
     </tbody></table>{% endif %}
+    <details class="projection" data-pid="{{ s.p.id }}" data-hours="{{ s.cur.hours }}" data-rate="{{ s.cur.rate }}" data-amount="{{ s.cur.amount }}">
+      <summary>Project {{ s.cur.label }} total</summary>
+      <div class="projection-box">
+        <div class="muted" style="font-size:12px">So far in {{ s.cur.label }} (unbilled, as it would be invoiced): <b>{{ '%.2f'|format(s.cur.hours) }} h · {{ s.cur.amount|money }}</b>{% if s.cur.fee %} incl. {{ s.cur.fee|money }} monthly fee{% endif %}</div>
+        <div class="row" style="margin-top:6px;align-items:center">
+          <label class="inline">More hours I expect: <input type="number" min="0" step="0.25" class="proj-extra" style="width:90px" placeholder="3"></label>
+        </div>
+        <div class="proj-result" style="margin-top:6px">Projected: <b class="proj-hours">{{ '%.2f'|format(s.cur.hours) }} h</b> · <b class="proj-amount" style="font-size:16px">{{ s.cur.amount|money }}</b></div>
+      </div>
+    </details>
     {% if s.p.next_billing_date and s.p.billing_cycle != 'adhoc' %}<div class="muted" style="font-size:12px;margin-top:6px">Next invoice {{ s.p.next_billing_date|longdate }}</div>{% endif %}
   </div>
 {% endfor %}
