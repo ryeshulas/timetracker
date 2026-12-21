@@ -504,3 +504,70 @@ def test_files_filters_totals_and_preview(client):
         assert q("SELECT COUNT(*) FROM invoice_lines", one=True)[0] == 0
         assert q("SELECT invoice_id FROM time_entries WHERE id = 1", one=True)[0] is None
     assert b"Preview PDF" in client.get("/invoices/new?project_id=1").data
+
+
+class FakeSMTP:
+    sent = []
+    fail_login = False
+
+    def __init__(self, host, port, timeout=None, **kw):
+        self.host, self.port = host, port
+
+    def starttls(self, context=None):
+        pass
+
+    def login(self, user, pw):
+        import smtplib
+        if FakeSMTP.fail_login:
+            raise smtplib.SMTPAuthenticationError(535, b"bad")
+        self.user, self.pw = user, pw
+
+    def send_message(self, msg, to_addrs=None):
+        FakeSMTP.sent.append((msg, to_addrs, self.user, self.pw, self.host, self.port))
+
+    def quit(self):
+        pass
+
+
+def test_send_invoice_email(client, monkeypatch):
+    from timetracker import mailer
+    monkeypatch.setattr(mailer.smtplib, "SMTP", FakeSMTP)
+    FakeSMTP.sent, FakeSMTP.fail_login = [], False
+    make_project(client)
+    client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "invoice_email": "ap@acme.com",
+                                         "due_days": "14", "invoice_day": "4"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"],
+                                       "invoice_date": "2026-12-04", "due_date": "", "number": ""})
+    # not set up: the page explains, and nothing is sent
+    monkeypatch.delenv("SMTP_USER", raising=False)
+    assert b"isn't set up yet" in client.get("/invoices/1/send").data
+    assert b"Not set up yet" in client.get("/settings").data
+    monkeypatch.setenv("SMTP_USER", "me@mycompany.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "abcd efgh ijkl mnop")
+    monkeypatch.setenv("SMTP_FROM_NAME", "Test Person")
+    page = client.get("/invoices/1/send").data.decode()
+    assert "ap@acme.com" in page and "Invoice 010 from Test Person" in page and "$300.00" in page
+    r = client.post("/invoices/1/send", data={"to": "ap@acme.com; Bob <bob@acme.com>", "cc": "", "subject": "Inv 010",
+                                              "body": "Hi", "attach_pdf": "1", "bcc_me": "1"})
+    assert r.status_code == 302
+    msg, to_addrs, user, pw, host, port = FakeSMTP.sent[-1]
+    assert (user, pw, host, port) == ("me@mycompany.com", "abcdefghijklmnop", "smtp.gmail.com", 587)
+    assert msg["From"] == "Test Person <me@mycompany.com>" and msg["To"] == "ap@acme.com, bob@acme.com"
+    assert to_addrs == ["ap@acme.com", "bob@acme.com", "me@mycompany.com"]
+    att = [p for p in msg.iter_attachments()]
+    assert att[0].get_filename() == "Invoice 010 - Acme LLC.pdf" and att[0].get_content()[:4] == b"%PDF"
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT status FROM invoices WHERE id = 1", one=True)[0] == "sent"
+        assert q("SELECT ok FROM email_log", one=True)[0] == 1
+    assert "To ap@acme.com, bob@acme.com" in client.get("/invoices/1").data.decode()
+    # a refused sign-in is shown and logged, not raised
+    FakeSMTP.fail_login = True
+    r = client.post("/invoices/1/send", data={"to": "ap@acme.com", "subject": "x", "body": "y", "attach_pdf": "1"})
+    assert r.status_code == 200 and "app password" in r.data.decode()
+    r = client.post("/settings/test-email", data={"to": ""}, follow_redirects=True)
+    assert "Test email failed" in r.data.decode()
+    FakeSMTP.fail_login = False
+    r = client.post("/settings/test-email", data={"to": ""}, follow_redirects=True)
+    assert "Test email sent to me@mycompany.com" in r.data.decode()

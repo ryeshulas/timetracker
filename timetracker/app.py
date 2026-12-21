@@ -12,7 +12,7 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import attachments, importer, invoicing, recurrence, timers
+from . import attachments, importer, invoicing, mailer, recurrence, timers
 from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
 from .exports import to_pdf, to_xlsx
 from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
@@ -272,6 +272,7 @@ def create_app():
     @app.route("/settings", methods=["GET", "POST"])
     def settings_page():
         keys = ["my_name", "my_address1", "my_address2", "my_phone", "my_email", "invoice_footer",
+                "email_subject", "email_body", "email_signature", "email_bcc_me",
                 "invoice_number_width", "rounding_minutes"]
         if request.method == "POST":
             for k in keys:
@@ -285,7 +286,18 @@ def create_app():
                        (generate_password_hash(pw),))
             flash("Settings saved.", "ok")
             return redirect(url_for("settings_page"))
-        return render_template("settings.html", s=settings())
+        return render_template("settings.html", s=settings(), mail=mailer.config(), mail_ok=mailer.configured())
+
+    @app.route("/settings/test-email", methods=["POST"])
+    def settings_test_email():
+        to = mailer.split_addresses(form("to")) or [mailer.config()["user"]]
+        try:
+            mailer.send(to, "Time tracker test email",
+                        "This is a test from your time tracker. If you can read this, invoice emails will work.")
+            flash(f"Test email sent to {', '.join(to)}. It should also be in your Gmail Sent folder.", "ok")
+        except Exception as e:  # noqa: BLE001 - show the reason
+            flash("Test email failed: " + mailer.friendly_error(e), "err")
+        return redirect(url_for("settings_page"))
 
     @app.route("/backup")
     def backup():
@@ -947,8 +959,70 @@ def create_app():
                       + f"?subject={quote(subject)}&body={quote(body)}")
         return render_template("invoice_view.html", inv=inv, client=client, project=project, t=t, entries=entries,
                                recipients=recipients, mailto=mailto, addresses=addresses, edit=request.args.get("edit") == "1",
-                               files=attachments.for_("invoice_id", iid),
+                               files=attachments.for_("invoice_id", iid), mail_ok=mailer.configured(),
+                               emails=q("SELECT * FROM email_log WHERE invoice_id = ? ORDER BY id DESC", (iid,)),
                                today=today().isoformat())
+
+    def _invoice_recipients(inv, client):
+        rows = q("SELECT invoice_email FROM contacts WHERE client_id = ? AND receive_invoices = 1",
+                 (inv["client_id"],)) if inv["client_id"] else []
+        addrs = [r["invoice_email"] for r in rows if r["invoice_email"]]
+        if client and client["invoice_email"]:
+            addrs.insert(0, client["invoice_email"])
+        return list(dict.fromkeys(addrs))
+
+    def _fill(template, inv, client, project, t):
+        me = settings()
+        period = inv["period_label"] or ""
+        values = {"number": inv["number"], "total": money(t["total"]), "due_date": long_date(inv["due_date"]),
+                  "invoice_date": long_date(inv["invoice_date"]), "client": client["name"] if client else "",
+                  "project": project["name"] if project else "", "my_name": me.get("my_name") or "",
+                  "period": f" ({period})" if period else "", "period_text": period}
+        out = template or ""
+        for k, v in values.items():
+            out = out.replace("{" + k + "}", str(v))
+        return out
+
+    @app.route("/invoices/<int:iid>/send", methods=["GET", "POST"])
+    def invoice_send(iid):
+        inv, client, project, t = _invoice_bundle(iid)
+        s = settings()
+        if request.method == "POST":
+            to, cc = mailer.split_addresses(form("to")), mailer.split_addresses(form("cc"))
+            bcc = [mailer.config()["user"]] if request.form.get("bcc_me") else []
+            files = []
+            if request.form.get("attach_pdf"):
+                files.append((_filename(inv, client, "pdf"), to_pdf(inv, client, project, s, t), "application/pdf"))
+            if request.form.get("attach_xlsx"):
+                files.append((_filename(inv, client, "xlsx"), to_xlsx(inv, client, project, s, t),
+                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            subject, body = form("subject"), request.form.get("body", "")
+            try:
+                mailer.send(to, subject, body, cc=cc, bcc=bcc, attachments=files)
+            except Exception as e:  # noqa: BLE001 - log and show the reason
+                ex("""INSERT INTO email_log(invoice_id, to_addrs, cc_addrs, subject, body, files, ok, error)
+                      VALUES (?,?,?,?,?,?,0,?)""", (iid, ", ".join(to), ", ".join(cc), subject, body,
+                                                    ", ".join(f[0] for f in files), mailer.friendly_error(e)))
+                flash("Not sent: " + mailer.friendly_error(e), "err")
+                return render_template("invoice_send.html", inv=inv, client=client, t=t, mail_ok=mailer.configured(),
+                                       sender=mailer.sender(), v=request.form)
+            ex("""INSERT INTO email_log(invoice_id, to_addrs, cc_addrs, subject, body, files, ok)
+                  VALUES (?,?,?,?,?,?,1)""", (iid, ", ".join(to), ", ".join(cc), subject, body,
+                                              ", ".join(f[0] for f in files)))
+            if inv["status"] == "created":
+                invoicing.set_status(iid, "sent")
+            flash(f"Invoice {inv['number']} sent to {', '.join(to + cc)}.", "ok")
+            return redirect(url_for("invoice_view", iid=iid))
+        from .db import DEFAULT_SETTINGS
+        body = _fill(s.get("email_body") or DEFAULT_SETTINGS["email_body"], inv, client, project, t)
+        if (s.get("email_signature") or "").strip():
+            body = body.rstrip() + "\n\n" + s["email_signature"].strip()
+        v = {"to": ", ".join(_invoice_recipients(inv, client)), "cc": "",
+             "subject": _fill(s.get("email_subject") or DEFAULT_SETTINGS["email_subject"], inv, client, project, t),
+             "body": body,
+             "attach_pdf": "1", "bcc_me": "1" if s.get("email_bcc_me") == "1" else ""}
+        return render_template("invoice_send.html", inv=inv, client=client, t=t, mail_ok=mailer.configured(),
+                               sender=mailer.sender(), v=v)
 
     @app.route("/invoices/<int:iid>/print")
     def invoice_print(iid):

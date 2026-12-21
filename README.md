@@ -71,6 +71,21 @@ The database is kept in `./data`, so updates don't touch your records.
   task line while editing does the same for that task's time.
 - Entries on a sent or paid invoice need an extra confirmation to edit.
 
+## Sending invoices by email (Google Workspace)
+
+The app sends invoices from your own mailbox, so they come from your address and show up in your Gmail Sent folder.
+
+1. Turn on 2-Step Verification for your Google account, then create an app password at
+   https://myaccount.google.com/apppasswords.
+2. Copy `.env.example` to `.env` (next to `docker-compose.yml`) and fill in `SMTP_USER`, `SMTP_PASSWORD`
+   and `SMTP_FROM_NAME`. The password stays in that file and is never stored in the database or backups.
+3. Run `docker compose up -d`, then use **Send test email** in Settings.
+
+On an invoice, **Send invoice** shows the To list (client group email plus contacts flagged to receive invoices),
+subject and message for you to check. Sending attaches the PDF, marks a Created invoice as Sent and logs the email
+on the invoice. The default subject, message and signature are set in Settings. Another mail provider works too:
+set `SMTP_HOST` and `SMTP_PORT`.
+
 ## Files
 
 Projects (Files tab), tasks and invoices each have a Files section for uploads (up to 100 MB each).

@@ -7,7 +7,7 @@
 {% if review or overdue %}
 <div class="grid" style="margin-bottom:4px">
   {% if review %}<div class="card" style="border-color:#e6c27a"><b>Invoices waiting for your review</b>
-    {% for i in review %}<div style="margin-top:6px"><a href="/invoices/{{ i.id }}">#{{ i.number }}</a> · {{ i.client_name or '' }} · {{ i.invoice_date|shortdate }} · {{ inv_total(i.id)|money }}{% if i.auto_generated %} <span class="muted">auto</span>{% endif %}</div>{% endfor %}
+    {% for i in review %}<div style="margin-top:6px"><a href="/invoices/{{ i.id }}">#{{ i.number }}</a> · {{ i.client_name or '' }} · {{ i.invoice_date|shortdate }} · {{ inv_total(i.id)|money }}{% if i.auto_generated %} <span class="muted">auto</span>{% endif %} <a class="btn sm edit" href="/invoices/{{ i.id }}">Review</a> <a class="btn sm" href="/invoices/{{ i.id }}/send">Send</a></div>{% endfor %}
     <div class="muted" style="font-size:12px;margin-top:6px">Open one, check it, then mark it Sent.</div></div>{% endif %}
   {% if overdue %}<div class="card" style="border-color:#f1c3bd"><b>Overdue invoices</b>
     {% for i in overdue %}<div style="margin-top:6px"><a href="/invoices/{{ i.id }}">#{{ i.number }}</a> · {{ i.client_name or '' }} · due {{ i.due_date|shortdate }} · {{ inv_total(i.id)|money }}</div>{% endfor %}</div>{% endif %}

@@ -16,10 +16,31 @@
     <div><label>Round each task's hours up to (minutes, 0 = exact)</label>
       <select name="rounding_minutes">{% for m in ['0','6','15','30'] %}<option value="{{ m }}" {{ 'selected' if (s.rounding_minutes or '0')==m }}>{{ 'Exact' if m=='0' else m+' minutes' }}</option>{% endfor %}</select></div>
   </div>
+  <h2>Invoice emails</h2>
+  <p class="muted" style="font-size:12px;margin-top:0">You can use {number}, {client}, {project}, {total}, {due_date}, {invoice_date}, {period} and {my_name}. They're filled in when you open Send invoice, and you can still edit the message there.</p>
+  <label>Subject</label><input name="email_subject" value="{{ s.email_subject or '' }}">
+  <label style="margin-top:8px">Message</label><textarea name="email_body" rows="7">{{ s.email_body or '' }}</textarea>
+  <label style="margin-top:8px">Signature (added under the message)</label><textarea name="email_signature" rows="4">{{ s.email_signature or '' }}</textarea>
+  <label class="inline" style="margin-top:8px"><input type="checkbox" name="email_bcc_me" value="1" {{ 'checked' if s.email_bcc_me == '1' }}> Send me a copy of each invoice email by default</label>
   <h2>Sign-in</h2>
   <div class="grid"><div><label>New password (leave blank to keep)</label><input type="password" name="new_password" autocomplete="new-password"></div></div>
   <p><button class="primary">Save settings</button></p>
 </form>
+<div class="card"><h2 style="margin-top:0">Email sending</h2>
+{% if mail_ok %}
+<p>Invoices are sent from <b>{{ mail.from_name ~ ' <' ~ mail.user ~ '>' if mail.from_name else mail.user }}</b> through {{ mail.host }}.</p>
+<form method="post" action="/settings/test-email" class="row"><div class="field"><input name="to" placeholder="Send the test to (default: {{ mail.user }})"></div><button>Send test email</button></form>
+{% else %}
+<p><b>Not set up yet.</b> To send invoices from your Google Workspace address:</p>
+<ol>
+  <li>In your Google account, turn on 2-Step Verification, then create an app password at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>.</li>
+  <li>Next to <code>docker-compose.yml</code> on your server, create a file named <code>.env</code> (copy <code>.env.example</code>) with:<pre style="margin:6px 0">SMTP_USER=you@yourcompany.com
+SMTP_PASSWORD=abcd efgh ijkl mnop
+SMTP_FROM_NAME=Your Name</pre></li>
+  <li>Run <code>docker compose up -d</code> and come back here to send a test email.</li>
+</ol>
+{% endif %}
+</div>
 <div class="card"><h2 style="margin-top:0">Backup</h2>
 <p>All your data is in one database file. The app also saves a backup copy each day and keeps the last 30 in the <code>backups</code> folder next to it.</p>
 <p><a class="btn" href="/backup">Download a backup copy</a> <a class="btn" href="/export/all.xlsx">Export all data to Excel</a> <a class="btn" href="/import">Import from another app</a></p></div>

@@ -153,6 +153,14 @@ CREATE TABLE IF NOT EXISTS timers (
     adjust_seconds INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS email_log (
+    id INTEGER PRIMARY KEY,
+    invoice_id INTEGER REFERENCES invoices(id) ON DELETE CASCADE,
+    sent_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    to_addrs TEXT, cc_addrs TEXT, subject TEXT, body TEXT, files TEXT,
+    ok INTEGER DEFAULT 1, error TEXT
+);
+
 CREATE TABLE IF NOT EXISTS attachments (
     id INTEGER PRIMARY KEY,
     project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
@@ -193,6 +201,11 @@ DEFAULT_SETTINGS = {
     "invoice_footer": "Thank you for your business!",
     "invoice_number_width": "3",
     "rounding_minutes": "15",  # round each task's invoiced hours up to this many minutes (0 = exact)
+    "email_subject": "Invoice {number} from {my_name}",
+    "email_body": ("Hello,\n\nAttached is invoice {number}{period} for {total}, due {due_date}.\n\n"
+                   "Please let me know if you have any questions.\n\nThank you,\n{my_name}"),
+    "email_signature": "",
+    "email_bcc_me": "0",
 }
 
 

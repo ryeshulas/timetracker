@@ -166,3 +166,8 @@ document.addEventListener('change', e => {
   if(e.target.checked) u.searchParams.set(name, '1'); else u.searchParams.delete(name);
   window.location.href = u.toString();
 });
+// buttons that must not be pressed twice (e.g. Send now)
+document.addEventListener('submit', e => {
+  const b = e.target.querySelector('button[data-once]');
+  if(b){ setTimeout(() => { b.disabled = true; b.textContent = 'Sending…'; }, 0); }
+});
