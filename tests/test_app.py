@@ -1,5 +1,6 @@
 """End-to-end tests through the web routes. Run: python -m pytest -q"""
 import io
+import os
 from datetime import date, datetime, timedelta
 
 import openpyxl
@@ -176,7 +177,7 @@ def test_dashboard_and_pages(client):
     client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
     for url in ["/", "/?view=entries&state=unbilled", "/projects/1", "/projects/1?tab=expenses",
                 "/projects/1?tab=invoices", "/projects/1?tab=notes", "/projects/1?tab=settings", "/tasks/1",
-                "/entries/1", "/clients/1", "/settings", "/backup", "/invoices/new?project_id=1"]:
+                "/entries/1", "/clients/1", "/settings", "/invoices/new?project_id=1"]:
         assert client.get(url).status_code == 200, url
     assert "November &#39;26" in client.get("/").data.decode()
     r = client.post("/tasks/1/move", json={"status": "completed", "order": [1]})
@@ -251,7 +252,6 @@ def test_non_billable_and_receipts_and_exports(client, tmp_path):
                 content_type="multipart/form-data")
     assert client.get("/receipts/1").data.startswith(b"%PDF")
     assert client.get("/export/all.xlsx").status_code == 200
-    assert (tmp_path / "backups").exists()
 
 
 def test_forgotten_timer_flag(client, monkeypatch):
@@ -717,3 +717,45 @@ def test_billpay_fetch_reads_mailbox_without_changing_it(client, monkeypatch):
     assert ("select", "INBOX", True) in calls and ("fetch", "(BODY.PEEK[])") in calls
     assert any(c[0] == "search" and '"bill.com"' in c for c in calls)
     assert "Last checked: 20" in client.get("/settings").data.decode()
+
+
+def test_backups_to_chosen_folder(client, tmp_path, monkeypatch):
+    import zipfile
+    from datetime import datetime
+    from timetracker import backups
+    nas = tmp_path / "nas"
+    (nas / "timetracker").mkdir(parents=True)
+    monkeypatch.setattr(backups, "NAS_ROOT", nas)
+    make_project(client)
+    client.post("/projects/1/files", data={"files": [(io.BytesIO(b"hello"), "contract.pdf")]}, content_type="multipart/form-data")
+    page = client.get("/settings").data.decode()
+    assert str(nas / "timetracker") in page and "No backup made yet" in page
+    # a folder that doesn't exist is refused
+    r = client.post("/backup/settings", data={"backup_dir_custom": str(nas / "missing"), "backup_hour": "3", "backup_keep": "2"},
+                    follow_redirects=True)
+    assert "not saved" in r.data.decode()
+    client.post("/backup/settings", data={"backup_dir": str(nas / "timetracker"), "backup_hour": "3", "backup_keep": "2"})
+    with client.app.app_context():
+        from timetracker.db import settings
+        assert settings()["backup_dir"] == str(nas / "timetracker") and settings()["backup_hour"] == "3"
+        assert backups.due(datetime(2026, 12, 22, 2, 59)) is False   # before the chosen hour
+        assert backups.due(datetime(2026, 12, 22, 3, 5)) is True
+    r = client.post("/backup/now", follow_redirects=True)
+    assert "Backup saved" in r.data.decode()
+    files = sorted((nas / "timetracker").glob("timetracker-backup-*.zip"))
+    assert len(files) == 1
+    names = zipfile.ZipFile(files[0]).namelist()
+    assert "timetracker.db" in names and any(n.startswith("attachments/") and n.endswith("contract.pdf") for n in names)
+    with client.app.app_context():
+        assert backups.due(datetime.now().replace(hour=23)) is False  # already done today
+        # keeps only the newest 2
+        for stamp in ("2026-01-01-0200", "2026-01-02-0200", "2026-01-03-0200"):
+            (nas / "timetracker" / f"timetracker-backup-{stamp}.zip").write_bytes(b"x")
+        backups.prune(nas / "timetracker")
+    assert len(list((nas / "timetracker").glob("timetracker-backup-*.zip"))) == 2
+    # a failure (e.g. the NAS share is unmounted) is recorded and shown on the dashboard
+    import shutil
+    shutil.rmtree(nas / "timetracker")
+    r = client.post("/backup/now", follow_redirects=True)
+    assert "Backup failed" in r.data.decode()
+    assert "Backups need attention" in client.get("/").data.decode()

@@ -217,6 +217,8 @@ DEFAULT_SETTINGS = {
     "email_signature": "",
     "email_bcc_me": "0",
     "billpay_enabled": "0",
+    "backup_hour": "2",
+    "backup_keep": "30",
 }
 
 

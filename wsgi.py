@@ -2,3 +2,4 @@
 from timetracker.app import create_app
 
 app = create_app()
+app.start_background()  # nightly backup

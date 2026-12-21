@@ -71,6 +71,24 @@ The database is kept in `./data`, so updates don't touch your records.
   task line while editing does the same for that task's time.
 - Entries on a sent or paid invoice need an extra confirmation to edit.
 
+## Nightly backups (e.g. to a NAS share)
+
+Every night (2 AM by default) the app writes `timetracker-backup-YYYY-MM-DD-HHMM.zip` with the database and all
+uploaded files, and keeps the newest 30. It runs inside the app, so nobody needs to have it open.
+
+To back up to a NAS share that is already mounted on the server:
+
+1. In `.env`, set `BACKUP_DIR` to the share's path on the server, e.g. `BACKUP_DIR=/mnt/nas/timetracker`.
+2. Run `docker compose up -d`. The share appears inside the app as `/backups`.
+3. In **Settings > Nightly backup**, choose `/backups` (or a sub-folder), the time and how many to keep, and save.
+   Saving checks that the app can write there. **Back up now** makes one immediately.
+
+The share must be writable by user id 1000 (or the `PUID` you set). If a backup fails (for example the share
+is unmounted), the dashboard shows a warning and the app retries every 30 minutes.
+
+To restore: stop the app, unzip a backup into the `data` folder (`timetracker.db`, `attachments/`, `receipts/`),
+and start it again.
+
 ## Sending invoices by email (Google Workspace)
 
 The app sends invoices from your own mailbox, so they come from your address and show up in your Gmail Sent folder.

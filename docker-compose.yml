@@ -7,7 +7,10 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/data          # database, daily backups and expense receipts live here
+      - ./data:/data          # database, uploaded files and (by default) backups live here
+      # Nightly backups: set BACKUP_DIR in .env to a folder on this server, e.g. a mounted NAS share
+      # (BACKUP_DIR=/mnt/nas/timetracker). It appears in Settings as /backups.
+      - ${BACKUP_DIR:-./data/backups}:/backups
     environment:
       TZ: America/Los_Angeles  # your time zone: timers and billing dates use it
       # Set to 1 once the app is served over https (behind a reverse proxy such as Caddy,

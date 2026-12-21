@@ -4,6 +4,8 @@
 <div class="card"><p>No open projects yet. <a href="/clients/new">Add a client</a>, then <a href="/projects/new">create a project</a>.</p>
 {% if not me.my_name %}<p>Also add your name and address in <a href="/settings">Settings</a> so they appear on invoices.</p>{% endif %}</div>
 {% endif %}
+{% if bk.error or (bk.stale and bk.last_ok) %}<div class="card" style="border-color:#f1c3bd;background:#fdf3f2"><b>Backups need attention.</b>
+  {% if bk.error %}Last attempt failed: {{ bk.error }}{% else %}The last good backup was {{ bk.last_ok }}.{% endif %} <a href="/settings#backup">Backup settings</a></div>{% endif %}
 {% if notices %}<div class="card" style="border-color:#7fb5d5"><b>BILL payments to confirm</b>
   <div class="muted" style="font-size:12px">These payment emails didn't match an invoice exactly. Pick the invoice and confirm, or dismiss.</div>
   {% for n in notices %}<form method="post" action="/billpay/{{ n.id }}/confirm" class="row" style="margin-top:8px;align-items:center">

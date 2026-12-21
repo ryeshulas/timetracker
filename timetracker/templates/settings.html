@@ -54,7 +54,23 @@ SMTP_FROM_NAME=Your Name</pre></li>
 </tbody></table>{% endif %}
 {% endif %}
 </div>
-<div class="card"><h2 style="margin-top:0">Backup</h2>
-<p>All your data is in one database file. The app also saves a backup copy each day and keeps the last 30 in the <code>backups</code> folder next to it.</p>
-<p><a class="btn" href="/backup">Download a backup copy</a> <a class="btn" href="/export/all.xlsx">Export all data to Excel</a> <a class="btn" href="/import">Import from another app</a></p></div>
+<div class="card" id="backup"><h2 style="margin-top:0">Nightly backup</h2>
+<p>Every night the app saves one zip file with your database and all uploaded files (receipts and attachments) to the folder below, and keeps the newest ones.</p>
+{% if bk.error %}<div class="flash err">Last backup failed: {{ bk.error }}</div>{% endif %}
+<p>{% if bk.last_ok %}Last backup: <b>{{ bk.last_ok }}</b> <span class="muted" style="font-size:12px">{{ bk.file }}</span>{% else %}<b>No backup made yet.</b>{% endif %}</p>
+<form method="post" action="/backup/settings">
+  <div class="grid">
+    <div><label>Backup folder</label><select name="backup_dir">{% for f in bk_folders %}<option value="{{ f }}" {{ 'selected' if f == bk_folder }}>{{ f }}{{ ' (BACKUP_DIR folder on the server)' if f == nas_root else ('' if f.startswith(nas_root) else ' (inside the data folder)') }}</option>{% endfor %}</select></div>
+    <div><label title="Any folder the container can see, e.g. /backups/timetracker">Or type a folder</label><input name="backup_dir_custom" placeholder="/backups/timetracker"></div>
+    <div><label>Time each night</label><select name="backup_hour">{% for h in range(24) %}<option value="{{ h }}" {{ 'selected' if (s.backup_hour or '2')|int == h }}>{{ '%d:00 %s'|format(12 if h % 12 == 0 else h % 12, 'AM' if h < 12 else 'PM') }}</option>{% endfor %}</select></div>
+    <div><label>Backups to keep</label><input type="number" min="1" max="365" name="backup_keep" value="{{ s.backup_keep or 30 }}"></div>
+  </div>
+  <p><button class="primary">Save backup settings</button> <span class="muted" style="font-size:12px">Saving checks that the app can write to the folder.</span></p>
+</form>
+<p class="muted" style="font-size:12px">To use your NAS share, set <code>BACKUP_DIR</code> in the <code>.env</code> file to the share's path on the server (for example <code>BACKUP_DIR=/mnt/nas/timetracker</code>) and run <code>docker compose up -d</code>. It then shows up here as <code>{{ nas_root }}</code>. The share must be writable by user id 1000 (or the <code>PUID</code> you set).</p>
+<form method="post" action="/backup/now" style="display:inline"><button>Back up now</button></form>
+<a class="btn" href="/export/all.xlsx">Export all data to Excel</a> <a class="btn" href="/import">Import from another app</a>
+{% if bk_files %}<table style="margin-top:10px"><thead><tr><th>Recent backups in {{ bk_folder }}</th><th class="num">Size</th></tr></thead><tbody>
+{% for f in bk_files %}<tr><td>{{ f.name }}</td><td class="num">{{ ((f.stat().st_size) / 1048576)|round(1) }} MB</td></tr>{% endfor %}</tbody></table>{% endif %}
+</div>
 {% endblock %}

@@ -12,7 +12,7 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import attachments, billpay, importer, invoicing, mailer, recurrence, timers
+from . import attachments, backups, billpay, importer, invoicing, mailer, recurrence, timers
 from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
 from .exports import to_pdf, to_xlsx
 from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
@@ -94,7 +94,6 @@ def create_app():
         made = invoicing.run_auto_invoices()
         if made:
             flash(f"{len(made)} invoice(s) were created automatically and are waiting for your review.", "ok")
-        _nightly_backup()
         _billpay_tick()
 
     billpay_state = {"running": False}
@@ -159,18 +158,22 @@ def create_app():
         flash("Payment notice dismissed.", "ok")
         return back(url_for("dashboard"))
 
-    def _nightly_backup():
-        """Keep one backup copy of the database per day, for 30 days."""
-        import sqlite3
-        folder = data_dir() / "backups"
-        folder.mkdir(parents=True, exist_ok=True)
-        target = folder / f"timetracker-{today().isoformat()}.db"
-        if not target.exists():
-            dst = sqlite3.connect(target)
-            get_db().backup(dst)
-            dst.close()
-        for old in sorted(folder.glob("timetracker-*.db"))[:-30]:
-            old.unlink()
+    def start_background():
+        """Background jobs that must run even when nobody has the app open (nightly backup).
+        Called once by wsgi.py / run.py, not by tests."""
+        import threading
+
+        def loop():
+            while True:
+                try:
+                    with app.app_context():
+                        if backups.due():
+                            backups.run("nightly")
+                except Exception as e:  # noqa: BLE001 - recorded in settings; shown in the app
+                    app.logger.warning("Backup failed: %s", e)
+                time.sleep(300)
+        threading.Thread(target=loop, daemon=True, name="nightly-backup").start()
+    app.start_background = start_background
 
     @app.route("/health")
     def health():
@@ -342,7 +345,7 @@ def create_app():
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
                                state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
-                               notices=billpay.pending(),
+                               notices=billpay.pending(), bk=backups.status(),
                                open_invoices=q("""SELECT i.id, i.number, c.name AS client_name FROM invoices i
                                                   LEFT JOIN clients c ON c.id = i.client_id
                                                   WHERE i.status IN ('created','sent') ORDER BY i.invoice_date"""),
@@ -367,7 +370,9 @@ def create_app():
             flash("Settings saved.", "ok")
             return redirect(url_for("settings_page"))
         return render_template("settings.html", s=settings(), mail=mailer.config(), mail_ok=mailer.configured(),
-                               notices=billpay.recent())
+                               notices=billpay.recent(), bk_folders=backups.candidates(), bk_folder=str(backups.folder()),
+                               bk=backups.status(), bk_files=backups.existing()[:10], nas_root=str(backups.NAS_ROOT),
+                               nas_ok=backups.NAS_ROOT.is_dir())
 
     @app.route("/settings/test-email", methods=["POST"])
     def settings_test_email():
@@ -380,19 +385,32 @@ def create_app():
             flash("Test email failed: " + mailer.friendly_error(e), "err")
         return redirect(url_for("settings_page"))
 
-    @app.route("/backup")
-    def backup():
-        """Download a copy of the whole database file."""
-        import sqlite3
-        import tempfile
-        src = get_db()
-        with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
-            dst = sqlite3.connect(tmp.name)
-            src.backup(dst)
-            dst.close()
-            data = open(tmp.name, "rb").read()
-        return Response(data, mimetype="application/octet-stream", headers={
-            "Content-Disposition": f"attachment; filename=timetracker-backup-{today().isoformat()}.db"})
+    @app.route("/backup/now", methods=["POST"])
+    def backup_now():
+        try:
+            path = backups.run("manual")
+            flash(f"Backup saved: {path}", "ok")
+        except Exception as e:  # noqa: BLE001
+            flash(f"Backup failed: {e}", "err")
+        return redirect(url_for("settings_page") + "#backup")
+
+    @app.route("/backup/settings", methods=["POST"])
+    def backup_settings():
+        path = (form("backup_dir_custom") or form("backup_dir") or "").strip()
+        if path and not path.startswith("/"):
+            flash("Use a full folder path that starts with /, as seen inside the app's container.", "err")
+            return redirect(url_for("settings_page") + "#backup")
+        problem = backups.check(path) if path and path != str(backups.default_folder()) else None
+        if problem:
+            flash("Backup folder not saved: " + problem, "err")
+            return redirect(url_for("settings_page") + "#backup")
+        hour = min(23, max(0, num("backup_hour", 2, int)))
+        keep_n = min(365, max(1, num("backup_keep", 30, int)))
+        for k, v in (("backup_dir", "" if path == str(backups.default_folder()) else path),
+                     ("backup_hour", str(hour)), ("backup_keep", str(keep_n))):
+            ex("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)", (k, v))
+        flash(f"Backup settings saved. Nightly backups go to {backups.folder()} at {hour}:00.", "ok")
+        return redirect(url_for("settings_page") + "#backup")
 
     # --------------------------------------------------------------- clients
     @app.route("/clients")
