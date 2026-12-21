@@ -152,3 +152,9 @@ document.addEventListener('change', e => {
 document.addEventListener('click', e => {
   document.querySelectorAll('details.checkdrop[open]').forEach(d => { if(!d.contains(e.target)) d.open = false; });
 });
+// show only the repeat options that fit the chosen kind
+(function(){
+  const sel = document.getElementById('recur_type'); if(!sel) return;
+  const sync = () => document.querySelectorAll('.recur-opt').forEach(el => el.style.display = el.dataset.for === sel.value ? '' : 'none');
+  sel.addEventListener('change', sync); sync();
+})();

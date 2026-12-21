@@ -110,3 +110,10 @@ tfoot td{font-weight:700;background:#fafbfc}
 .swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 .testtoggle{color:#dbe9f0;font-size:13px;display:flex;align-items:center;gap:6px;margin-right:14px;cursor:pointer}
 .testtoggle input{width:auto}
+
+.col.col-in_progress{background:#fbf3d0}
+.col.col-completed{background:#e2f2e3}
+.kcard .hrs{color:#104862;font-weight:700}
+.kcard .hrs.unb{color:#b45309}
+.kcard .recur{color:#7c3aed;font-weight:700;font-size:15px;cursor:help}
+.showdone{font-size:12px;color:var(--muted);margin:-4px 4px 8px}

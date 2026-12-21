@@ -1,14 +1,16 @@
 {# expects: board (dict status -> tasks), pid #}
 <div class="board">
 {% for status, label in TASK_STATUSES %}
-  <div class="col" data-status="{{ status }}">
+  <div class="col col-{{ status }}" data-status="{{ status }}">
     <h3>{{ label }} <span class="count">{{ board[status]|length }}</span></h3>
+    {% if status == 'completed' %}<label class="inline showdone"><input type="checkbox" {{ 'checked' if request.args.get('all_done')=='1' }} onchange="const u=new URL(location.href);this.checked?u.searchParams.set('all_done','1'):u.searchParams.delete('all_done');location.href=u">
+      Show all completed{% if board._hidden_done and request.args.get('all_done')!='1' %} ({{ board._hidden_done }} older hidden){% endif %}</label>{% endif %}
     <div class="cards">
     {% for k in board[status] %}
       <div class="kcard {{ 'running' if k.timer and k.timer.running }}" draggable="true" data-id="{{ k.id }}">
-        <div class="t"><a href="/tasks/{{ k.id }}">{{ k.name }}</a>{% if not k.billable %} <span class="badge">non-billable</span>{% endif %}</div>
+        <div class="t"><a href="/tasks/{{ k.id }}">{{ k.name }}</a>{% if k.recur_type %} <span class="recur" title="Repeats: {{ recur_text(k) }}{% if k.next_due %}, next {{ k.next_due|shortdate }}{% endif %}">↻</span>{% endif %}{% if not k.billable %} <span class="badge">non-billable</span>{% endif %}</div>
         <div class="meta">{% if k.description %}{{ k.description|truncate(80) }}<br>{% endif %}
-          Total {{ k.secs|hm }} · unbilled {{ k.unbilled|hm }}{% if k.end_date %} · due {{ k.end_date|shortdate }}{% endif %}</div>
+          Total <span class="hrs">{{ k.secs|hm }}</span> · unbilled <span class="hrs unb">{{ k.unbilled|hm }}</span>{% if k.recur_type and k.next_due %} · next {{ k.next_due|shortdate }}{% endif %}{% if k.end_date %} · due {{ k.end_date|shortdate }}{% endif %}</div>
         <div class="note {{ 'empty' if not k.notes }}" data-note-for="{{ k.id }}" title="Click to add or edit the note">{{ k.notes or '+ Add a note' }}</div>
         <div class="acts">{% with task_id=k.id, tm=k.timer %}{% include "_timer_controls.html" %}{% endwith %}</div>
       </div>

@@ -11,7 +11,7 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import importer, invoicing, timers
+from . import importer, invoicing, recurrence, timers
 from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
 from .exports import to_pdf, to_xlsx
 from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
@@ -59,7 +59,8 @@ def create_app():
                                  shortdate=short_date, hours=hours)
     app.jinja_env.globals.update(TASK_STATUSES=TASK_STATUSES, CYCLES=invoicing.CYCLES,
                                  INVOICE_STATUSES=invoicing.INVOICE_STATUSES, PHONE_TYPES=PHONE_TYPES,
-                                 PROJECT_COLORS=PROJECT_COLORS,
+                                 PROJECT_COLORS=PROJECT_COLORS, RECUR_KINDS=recurrence.KINDS,
+                                 WEEKDAYS=recurrence.WEEKDAYS, recur_text=recurrence.describe,
                                  line_amount=invoicing.line_amount)
 
     # ------------------------------------------------------------------ auth
@@ -87,6 +88,7 @@ def create_app():
         if time.time() - last_run["t"] < 300:
             return
         last_run["t"] = time.time()
+        recurrence.run()
         made = invoicing.run_auto_invoices()
         if made:
             flash(f"{len(made)} invoice(s) were created automatically and are waiting for your review.", "ok")
@@ -192,15 +194,25 @@ def create_app():
                      FROM tasks k WHERE k.project_id = ? ORDER BY {order}""", (project_id,))
 
     def board_tasks(project_id):
+        """Tasks by column. Completed shows only this month's unless ?all_done=1."""
         rows = q("""SELECT k.*, COALESCE((SELECT SUM(seconds) FROM time_entries e WHERE e.task_id = k.id), 0) AS secs,
-                           COALESCE((SELECT SUM(seconds) FROM time_entries e WHERE e.task_id = k.id AND e.invoice_id IS NULL AND e.imported_state IS NULL), 0) AS unbilled
+                           COALESCE((SELECT SUM(seconds) FROM time_entries e WHERE e.task_id = k.id AND e.invoice_id IS NULL AND e.imported_state IS NULL), 0) AS unbilled,
+                           COALESCE(k.completed_at, (SELECT MAX(entry_date) FROM time_entries e WHERE e.task_id = k.id),
+                                    substr(k.created_at, 1, 10)) AS done_date
                     FROM tasks k WHERE k.project_id = ? ORDER BY k.position, k.id""", (project_id,))
+        month_start = today().replace(day=1).isoformat()
+        show_all = request.args.get("all_done") == "1"
         tmap = {t["task_id"]: t for t in timers.active_timers()}
         cols = {s: [] for s, _ in TASK_STATUSES}
+        hidden = 0
         for r in rows:
             d = dict(r)
             d["timer"] = tmap.get(r["id"])
+            if r["status"] == "completed" and not show_all and (r["done_date"] or "") < month_start:
+                hidden += 1
+                continue
             cols.setdefault(r["status"], []).append(d)
+        cols["_hidden_done"] = hidden
         return cols
 
     @app.context_processor
@@ -564,11 +576,18 @@ def create_app():
                           JOIN projects p ON p.id = k.project_id WHERE k.id = ?""", tid)
         if request.method == "POST":
             status = form("status", t["status"])
-            ex("""UPDATE tasks SET name=?, description=?, start_date=?, end_date=?, status=?, notes=?, billable=?
-                  WHERE id=?""",
+            kind = form("recur_type", "")
+            kind = kind if kind in recurrence.KINDS else ""
+            ex("""UPDATE tasks SET name=?, description=?, start_date=?, end_date=?, status=?, notes=?, billable=?,
+                  recur_type=?, recur_weekday=?, recur_monthday=?, recur_interval=?, recur_start=? WHERE id=?""",
                (form("name", t["name"]), form("description"), form("start_date"), form("end_date"),
                 status if status in dict(TASK_STATUSES) else t["status"], form("notes"),
-                1 if request.form.get("billable") else 0, tid))
+                1 if request.form.get("billable") else 0, kind or None,
+                num("recur_weekday", 0, int) if kind == "weekly" else None,
+                min(31, max(1, num("recur_monthday", 1, int))) if kind == "monthly" else None,
+                max(1, num("recur_interval", 7, int)) if kind == "interval" else None,
+                form("recur_start", today().isoformat()) if kind == "interval" else None, tid))
+            recurrence.refresh(tid)
             flash("Task saved.", "ok")
             return redirect(url_for("task_view", tid=tid))
         entries = q("""SELECT e.*, i.number AS invoice_number, i.status AS invoice_status FROM time_entries e
@@ -988,7 +1007,9 @@ def create_app():
                     w.writerow([client, k, *[round(v, 2) for v in vals], round(sum(vals), 2)])
             return Response(buf.getvalue(), mimetype="text/csv",
                             headers={"Content-Disposition": f"attachment; filename=summary-{year}.csv"})
-        return render_template("reports.html", year=year, months=months, table=sorted(table.items()))
+        client_ids = {r["name"]: r["id"] for r in q("SELECT id, name FROM clients")}
+        return render_template("reports.html", year=year, months=months, table=sorted(table.items()),
+                               client_ids=client_ids)
 
     # ---------------------------------------------------------------- import
     def _csv_text():

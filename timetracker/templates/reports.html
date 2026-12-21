@@ -3,7 +3,8 @@
 <form method="get" class="row"><div style="width:110px"><input type="number" name="year" value="{{ year }}"></div><button>Show</button> <a class="btn" href="?year={{ year }}&format=csv">CSV</a></form></div>
 <p class="muted">Billable hours worked, amounts invoiced (by invoice date), payments received (by paid date) and expenses, by client and month. Cancelled invoices are left out, and so are test projects unless "Show test projects" is ticked. Time billed in your previous app counts as invoiced and paid in the month it was worked, at the project's hourly rate.</p>
 {% for client, d in table %}
-<div class="card" style="overflow-x:auto"><h2 style="margin-top:0">{{ client }}</h2>
+<div class="card" style="overflow-x:auto"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">{{ client }}</h2>
+{% if client_ids.get(client) %}<span><a class="btn sm edit" href="/clients/{{ client_ids[client] }}">Edit client</a> <a class="btn sm edit" href="/invoices?client_name={{ client|urlencode }}">Invoices</a></span>{% endif %}</div>
 <table><thead><tr><th></th>{% for m in months %}<th class="num">{{ m }}</th>{% endfor %}<th class="num">Total</th></tr></thead><tbody>
 {% for key, label in [('hours','Hours'),('invoiced','Invoiced'),('paid','Paid'),('expenses','Expenses')] %}<tr><td><b>{{ label }}</b></td>
 {% for v in d[key] %}<td class="num">{% if v %}{{ '%.2f'|format(v) if key=='hours' else v|money }}{% endif %}</td>{% endfor %}

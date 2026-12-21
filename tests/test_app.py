@@ -417,3 +417,43 @@ def test_import_old_excel_invoices(client):
     rep = client.get("/reports?year=2026&format=csv").data.decode()
     paid = [l for l in rep.splitlines() if ",paid," in l][0].split(",")
     assert float(paid[-1]) == 862.5
+
+
+def test_recurring_tasks_and_board(client, monkeypatch):
+    from datetime import date as _d
+    from timetracker import recurrence
+    make_project(client)
+    client.post("/tasks/2", data={"name": "Weekly Meetings", "status": "planned", "billable": "on",
+                                  "recur_type": "weekly", "recur_weekday": "1"})  # Tuesdays
+    with client.app.app_context():
+        from timetracker.db import q
+        t = q("SELECT * FROM tasks WHERE id = 2", one=True)
+        nd = _d.fromisoformat(t["next_due"])
+        assert nd.weekday() == 1 and t["recur_type"] == "weekly"
+    assert "↻" in client.get("/projects/1").data.decode()
+    # complete it, then pretend the next Tuesday arrived
+    client.post("/tasks/2/move", json={"status": "completed", "order": [2]})
+    monkeypatch.setattr(recurrence, "today", lambda: nd)
+    with client.app.app_context():
+        assert recurrence.run() == 1
+        from timetracker.db import q
+        t = q("SELECT * FROM tasks WHERE id = 2", one=True)
+        assert t["status"] == "planned" and _d.fromisoformat(t["next_due"]) > nd
+    # monthly and interval
+    t = {"recur_type": "monthly", "recur_monthday": 31, "recur_weekday": None, "recur_interval": None, "recur_start": None}
+    assert recurrence.next_occurrence(t, _d(2027, 2, 10)) == _d(2027, 2, 28)
+    t = {"recur_type": "interval", "recur_interval": 10, "recur_start": "2026-12-01", "recur_monthday": None, "recur_weekday": None}
+    assert recurrence.next_occurrence(t, _d(2026, 12, 15)) == _d(2026, 12, 21)
+
+
+def test_board_hides_old_completed(client):
+    make_project(client)
+    client.post("/tasks/1/move", json={"status": "completed", "order": [1]})
+    with client.app.app_context():
+        from timetracker.db import get_db
+        get_db().execute("UPDATE tasks SET completed_at = '2026-01-15' WHERE id = 1")
+        get_db().commit()
+    page = client.get("/projects/1").data.decode()
+    assert "New Price Matrix" not in page and "1 older hidden" in page
+    assert "New Price Matrix" in client.get("/projects/1?all_done=1").data.decode()
+    assert b'class="btn sm edit" href="/clients/1"' in client.get("/clients").data

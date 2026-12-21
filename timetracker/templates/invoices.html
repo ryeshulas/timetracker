@@ -16,7 +16,7 @@
   <td><form method="post" action="/invoices/{{ r.id }}/status" style="margin:0"><input type="hidden" name="back" value="{{ request.full_path }}">
     <select name="status" onchange="this.form.submit()" style="width:auto">{% for s in INVOICE_STATUSES %}<option {{ 'selected' if r.status==s }}>{{ s }}</option>{% endfor %}</select></form></td>
   <td class="num">{{ tot[r.id]|money }}</td>
-  <td style="white-space:nowrap"><a class="btn sm" href="/invoices/{{ r.id }}/pdf">PDF</a> <a class="btn sm" href="/invoices/{{ r.id }}/xlsx">Excel</a></td></tr>
+  <td style="white-space:nowrap"><a class="btn sm edit" href="/invoices/{{ r.id }}?edit=1">Edit</a> <a class="btn sm" href="/invoices/{{ r.id }}/pdf">PDF</a> <a class="btn sm" href="/invoices/{{ r.id }}/xlsx">Excel</a></td></tr>
 {% else %}<tr><td colspan="9" class="muted">No invoices.</td></tr>{% endfor %}
 </tbody>
 {% if rows %}<tfoot><tr><td colspan="7">Total ({{ rows|length }})</td><td class="num">{{ tot.values()|sum|money }}</td><td></td></tr></tfoot>{% endif %}

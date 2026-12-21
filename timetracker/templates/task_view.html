@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
 <div class="muted"><a href="/projects/{{ t.project_id }}">{{ t.project_name }}</a> ›</div>
-<h1>{{ t.name }} <span class="badge">{{ dict(TASK_STATUSES)[t.status] }}</span></h1>
+<h1>{{ t.name }}{% if t.recur_type %} <span title="{{ recur_text(t) }}" style="color:#7c3aed">↻</span>{% endif %} <span class="badge">{{ dict(TASK_STATUSES)[t.status] }}</span></h1>
 <div class="split">
 <div>
   <div class="card">
@@ -43,6 +43,16 @@
       <div class="field"><label>End date (optional)</label><input type="date" name="end_date" value="{{ t.end_date or '' }}"></div>
     </div>
     <label style="margin-top:8px">Status</label><select name="status">{% for k,l in TASK_STATUSES %}<option value="{{ k }}" {{ 'selected' if t.status==k }}>{{ l }}</option>{% endfor %}</select>
+    <div style="margin-top:10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px">
+      <label>Repeats</label>
+      <select name="recur_type" id="recur_type">{% for k, l in RECUR_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if (t.recur_type or '')==k }}>{{ l }}</option>{% endfor %}</select>
+      <div class="recur-opt" data-for="weekly" style="margin-top:6px"><label>On</label><select name="recur_weekday">{% for d in WEEKDAYS %}<option value="{{ loop.index0 }}" {{ 'selected' if t.recur_weekday==loop.index0 }}>{{ d }}</option>{% endfor %}</select></div>
+      <div class="recur-opt" data-for="monthly" style="margin-top:6px"><label>Day of the month</label><input type="number" min="1" max="31" name="recur_monthday" value="{{ t.recur_monthday or 1 }}"></div>
+      <div class="recur-opt row" data-for="interval" style="margin-top:6px">
+        <div class="field"><label>Starting</label><input type="date" name="recur_start" value="{{ t.recur_start or today }}"></div>
+        <div style="width:110px"><label>Every N days</label><input type="number" min="1" name="recur_interval" value="{{ t.recur_interval or 7 }}"></div></div>
+      {% if t.recur_type %}<div class="muted" style="font-size:12px;margin-top:6px">↻ {{ recur_text(t) }}{% if t.next_due %}. Next: {{ t.next_due|longdate }}{% endif %}. When it's completed, it moves back to Planned on that date.</div>{% endif %}
+    </div>
     <label class="inline" style="margin-top:8px"><input type="checkbox" name="billable" {{ 'checked' if t.billable }}> Billable (unticked = tracked but never invoiced)</label>
     <label style="margin-top:8px">Task notes</label><textarea name="notes" rows="6">{{ t.notes or '' }}</textarea>
     <p><button class="primary">Save task</button></p>

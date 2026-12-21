@@ -76,6 +76,13 @@ CREATE TABLE IF NOT EXISTS tasks (
     end_date TEXT,
     status TEXT DEFAULT 'planned',  -- planned, in_progress, completed
     billable INTEGER DEFAULT 1,
+    recur_type TEXT,                -- '', daily, weekly, monthly, interval
+    recur_weekday INTEGER,          -- weekly: 0 = Monday
+    recur_monthday INTEGER,         -- monthly: 1-31
+    recur_interval INTEGER,         -- interval: every N days
+    recur_start TEXT,               -- interval: counting from this date
+    next_due TEXT,                  -- next occurrence
+    completed_at TEXT,              -- date the task was last moved to completed
     position INTEGER DEFAULT 0,
     notes TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -151,6 +158,21 @@ CREATE INDEX IF NOT EXISTS ix_entries_date ON time_entries(entry_date);
 CREATE INDEX IF NOT EXISTS ix_entries_invoice ON time_entries(invoice_id);
 """
 
+# Record when a task is completed (used to show only this month's completed tasks on the board)
+TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS task_completed_upd AFTER UPDATE OF status ON tasks
+WHEN NEW.status IS NOT OLD.status
+BEGIN
+    UPDATE tasks SET completed_at = CASE WHEN NEW.status = 'completed' THEN date('now', 'localtime') END
+    WHERE id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS task_completed_ins AFTER INSERT ON tasks
+WHEN NEW.status = 'completed' AND NEW.completed_at IS NULL
+BEGIN
+    UPDATE tasks SET completed_at = date('now', 'localtime') WHERE id = NEW.id;
+END;
+"""
+
 DEFAULT_SETTINGS = {
     "my_name": "",
     "my_address1": "",
@@ -193,6 +215,13 @@ MIGRATIONS = [
     ("time_entries", "imported_state", "TEXT"),
     ("time_entries", "imported_ref", "TEXT"),
     ("projects", "color", "TEXT"),
+    ("tasks", "recur_type", "TEXT"),
+    ("tasks", "recur_weekday", "INTEGER"),
+    ("tasks", "recur_monthday", "INTEGER"),
+    ("tasks", "recur_interval", "INTEGER"),
+    ("tasks", "recur_start", "TEXT"),
+    ("tasks", "next_due", "TEXT"),
+    ("tasks", "completed_at", "TEXT"),
 ]
 
 
@@ -203,6 +232,7 @@ def init_db(path=None):
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if col not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+    conn.executescript(TRIGGERS)
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
     conn.commit()
