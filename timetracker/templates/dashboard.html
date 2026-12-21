@@ -48,7 +48,7 @@
     {% if s.unpaid|length > 1 %}<tr><td><b>Total owed</b></td><td></td><td class="num"><b>{{ s.unpaid|sum(attribute='total')|money }}</b></td></tr>{% endif %}
     </tbody></table>{% endif %}
     <details class="projection" data-pid="{{ s.p.id }}" data-hours="{{ s.cur.hours }}" data-rate="{{ s.cur.rate }}" data-amount="{{ s.cur.amount }}" data-reset="{{ s.cur.reset }}">
-      <summary><span class="proj-label" data-total="Projected {{ s.cur.label }} total" data-extra="Projected extra for {{ s.cur.label }}">Projected {{ s.cur.label }} total</span>: <b class="proj-sum">{{ '%.2f'|format(s.cur.hours) }} h · {{ s.cur.amount|money }}</b></summary>
+      <summary><span class="proj-label" data-total="Projected {{ s.cur.label }} total:" data-extra="Projected extra for {{ s.cur.label }}:">Projected {{ s.cur.label }} total:</span><b class="proj-sum">{{ '%.2f'|format(s.cur.hours) }} h · {{ s.cur.amount|money }}</b></summary>
       <div class="projection-box">
         <table class="proj-table"><tbody>
           <tr><td>Entered so far in {{ s.cur.label }}<div class="muted" style="font-size:11px">unbilled, rounded as on the invoice{% if s.cur.fee %}, incl. {{ s.cur.fee|money }} monthly fee{% endif %}</div></td>

@@ -190,10 +190,15 @@ header.top .menubtn{display:none}
 /* tablets keep the three Kanban columns side by side */
 @media (min-width:701px) and (max-width:900px){.board{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .projection{margin-top:8px}
-.projection summary{cursor:pointer;color:var(--accent);font-size:13px}
+.projection summary{cursor:pointer;color:var(--accent);font-size:13px;list-style:none;display:flex;align-items:baseline;gap:6px}
+.projection summary::-webkit-details-marker{display:none}
+.projection summary::before{content:"▸";display:inline-block;width:10px;transition:transform .15s}
+.projection[open] summary::before{transform:rotate(90deg)}
+.projection summary .proj-sum{margin-left:auto;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 .projection-box{margin-top:6px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#f8fafc}
 .proj-table{margin:0;background:transparent}
 .proj-table td{border-bottom:1px solid var(--line);padding:5px 3px;vertical-align:middle;white-space:nowrap}
 .proj-table td:first-child{white-space:normal}
 .projection-box{overflow:hidden}
 .proj-table tr.proj-total td{border-bottom:none;font-size:15px}
+.ptile td.num{white-space:nowrap}
