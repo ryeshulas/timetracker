@@ -128,7 +128,7 @@ header.top .menubtn{display:none}
 /* ---------- tablet ---------- */
 @media (max-width:1000px){
   .tiles{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
-  main table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  th,td{padding:6px 5px}
 }
 
 /* ---------- phone ---------- */
@@ -175,8 +175,8 @@ header.top .menubtn{display:none}
 .split{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
 @media (max-width:900px){.split{grid-template-columns:minmax(0,1fr)}}
 
-/* menu button on tablets and phones */
-@media (max-width:1000px){
+/* menu button on phones */
+@media (max-width:700px){
   header.top{height:auto;min-height:50px;flex-wrap:wrap;padding:6px 12px;overflow:visible}
   header.top .menubtn{display:block;margin-left:auto;background:none;border:1px solid rgba(255,255,255,.35);color:#fff;font-size:20px;line-height:1;padding:6px 11px}
   header.top .menu{display:none;flex-basis:100%;flex-direction:column;gap:2px;padding:6px 0 10px}
@@ -202,3 +202,13 @@ header.top .menubtn{display:none}
 .projection-box{overflow:hidden}
 .proj-table tr.proj-total td{border-bottom:none;font-size:15px}
 .ptile td.num{white-space:nowrap}
+
+/* tablets: menu always visible on its own row under the app name, test-data box and Log out */
+@media (min-width:701px) and (max-width:1000px){
+  header.top{height:auto;flex-wrap:wrap;padding:6px 14px 0;row-gap:2px}
+  header.top .brand{order:1}
+  header.top .spacer{order:2}
+  header.top .menu>form{order:3}
+  header.top nav{order:4;flex-basis:100%;display:flex;flex-wrap:wrap;gap:2px;padding:2px 0 6px;margin-left:-8px}
+  header.top nav a{padding:8px 10px;font-size:15px}
+}
