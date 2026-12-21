@@ -32,6 +32,23 @@
     <button class="primary" name="action" value="import">Import {{ items|length }} tasks</button> <a href="/import">Cancel</a>
   </form>
 </div>
+{% elif step == 'invoices' %}
+<div class="card">
+  <h2 style="margin-top:0">Check before importing: {{ invs|length }} old invoice(s) into {{ p.name }}</h2>
+  <table><thead><tr><th>Invoice #</th><th>Date</th><th>Due</th><th>Covers</th><th class="num">Lines</th><th class="num">Hours</th><th class="num">Total</th><th class="num">Tracked time that month</th><th></th></tr></thead><tbody>
+  {% for i in invs %}<tr><td><b>{{ i.number }}</b><div class="muted" style="font-size:11px">{{ i.filename }}</div></td><td>{{ i.invoice_date|shortdate }}</td><td>{{ i.due_date|shortdate }}</td>
+    <td>{{ i.period|longdate|replace(' 1,', '') if i.period }}</td><td class="num">{{ i.lines|length }}</td><td class="num">{{ '%.2f'|format(i.hours) }}</td><td class="num">{{ i.total|money }}</td>
+    <td class="num">{{ i.entry_count }} entries, {{ '%.2f'|format(i.entry_hours) }} h</td>
+    <td>{% if i.duplicate %}<span class="badge cancelled">already here, skipped</span>{% elif not i.invoice_date %}<span class="badge cancelled">no date, skipped</span>{% endif %}</td></tr>{% endfor %}
+  </tbody><tfoot><tr><td colspan="5">Total</td><td class="num">{{ '%.2f'|format(invs|sum(attribute='hours')) }}</td><td class="num">{{ invs|sum(attribute='total')|money }}</td><td class="num">{{ '%.2f'|format(invs|sum(attribute='entry_hours')) }} h</td><td></td></tr></tfoot></table>
+  <p>They will be saved as <b>{{ status }}</b>{% if status=='paid' %} (paid on their due date){% endif %}.
+  {% if link %}Time entries from the month each invoice covers will be attached to it, so they show as {{ status if status=='paid' else 'billed' }} on that invoice and aren't billed again.{% else %}Time entries are left as they are.{% endif %}</p>
+  <form method="post" action="/import/invoices">
+    <textarea name="payload" hidden>{{ payload }}</textarea><input type="hidden" name="project_id" value="{{ pid }}"><input type="hidden" name="status" value="{{ status }}">
+    {% if link %}<input type="hidden" name="link_entries" value="1">{% endif %}
+    <button class="primary" name="action" value="import">Import invoices</button> <a href="/import">Cancel</a>
+  </form>
+</div>
 {% else %}
 <p class="muted">Import tasks first, then time entries, so each entry lands on the right task. Each import shows you what it will do before anything is saved. Importing the same file twice skips entries already imported.</p>
 <form method="post" action="/import/tasks" enctype="multipart/form-data" class="card">
@@ -57,6 +74,17 @@
       <option value="unbilled">Leave unbilled (to compare invoices here)</option><option value="billed">Mark billed (invoiced in the other app)</option></select></div>
     <button class="primary">Preview</button>
   </div>
+</form>
+<form method="post" action="/import/invoices" enctype="multipart/form-data" class="card">
+  <h2 style="margin-top:0">3. Old invoices (Excel)</h2>
+  <p class="muted">Invoices made with your old Excel template, kept as history. Select several files at once. The month an invoice covers comes from its file name (for example "Invoice - May.xlsx"), otherwise the month before its date.</p>
+  <div class="row">
+    <div class="field"><label>Excel files</label><input type="file" name="files" accept=".xlsx" multiple required></div>
+    <div class="field"><label>Project</label><select name="project_id" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <div style="width:160px"><label>Status</label><select name="status"><option value="paid">Paid</option><option value="sent">Sent (not paid yet)</option></select></div>
+  </div>
+  <p><label class="inline"><input type="checkbox" name="link_entries" value="1" checked> Attach that month's time entries to each invoice (recommended after importing time entries)</label></p>
+  <button class="primary">Preview</button>
 </form>
 {% endif %}
 {% endblock %}

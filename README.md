@@ -82,6 +82,14 @@ an invoice here. Unpaid ones can stay unbilled (so you can invoice them here and
 or be marked *billed elsewhere*. On the Time page you can tick entries and change this
 in bulk later.
 
+### Old Excel invoices
+
+Section 3 of the import page takes invoices made with the old Excel template (several at
+once). Each is saved with its number, dates, lines and total, as *paid* (on its due date)
+or *sent*. With "Attach that month's time entries" ticked, the time entries from the month
+the invoice covers are linked to it, so they show as paid on that invoice and the year
+summary counts the money once. The month comes from the file name ("Invoice - May.xlsx").
+
 ## Running without Docker (for development)
 
 ```bash

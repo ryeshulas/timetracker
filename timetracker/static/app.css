@@ -100,3 +100,13 @@ tfoot td{font-weight:700;background:#fafbfc}
 .checkdrop-list{position:absolute;z-index:5;background:#fff;border:1px solid #c4ccd3;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:8px 10px;margin-top:4px;min-width:100%;max-height:300px;overflow:auto}
 .checkdrop-list label{display:flex;padding:3px 0;white-space:nowrap}
 .monthlinks a{font-size:12px;margin-left:6px}
+
+.btn.edit,button.edit{background:#e3e8ec;border-color:#c9d1d8;color:#1d2730}
+.btn.edit:hover,button.edit:hover{background:#d5dce2}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:12px}
+.tiles .card td{white-space:nowrap}
+.ptile{border-width:1px}
+.ptile.colored{border-width:3px}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.testtoggle{color:#dbe9f0;font-size:13px;display:flex;align-items:center;gap:6px;margin-right:14px;cursor:pointer}
+.testtoggle input{width:auto}

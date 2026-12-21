@@ -17,6 +17,8 @@
     <a href="/settings" class="{{ 'on' if ep=='settings_page' }}">Settings</a>
   </nav>
   <span class="spacer"></span>
+  <form method="post" action="/prefs/show-test" style="margin:0"><input type="hidden" name="back" value="{{ request.full_path }}">
+    <label class="testtoggle" title="Show test projects and their tasks, time and invoices on every screen"><input type="checkbox" name="show" value="1" {{ 'checked' if show_test }} onchange="this.form.submit()"> Show test projects</label></form>
   <form method="post" action="/logout"><button class="link">Log out</button></form>
 </header>
 <div class="timerbar">{% for t in active_timers %}<div class="tchip {{ 'running' if t.running else 'paused' }}">

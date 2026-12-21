@@ -17,7 +17,7 @@
   {% for e in entries %}{% set st = (e.imported_state or '') if not e.invoice_id else ('paid' if e.invoice_status=='paid' else 'billed') %}
   <tr><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td>
   <td>{% if e.invoice_id %}<a href="/invoices/{{ e.invoice_id }}"><span class="badge {{ st }}">{{ st }} #{{ e.invoice_number }}</span></a>{% elif st %}<span class="badge {{ st }}" title="Imported from your previous app">{{ st }} (previous app)</span>{% endif %}</td>
-  <td class="muted">{{ e.notes or '' }}</td><td><a class="btn sm" href="/entries/{{ e.id }}?back=/tasks/{{ t.id }}">Edit</a></td></tr>
+  <td class="muted">{{ e.notes or '' }}</td><td><a class="btn sm edit" href="/entries/{{ e.id }}?back=/tasks/{{ t.id }}">Edit</a></td></tr>
   {% else %}<tr><td colspan="7" class="muted">No time recorded yet.</td></tr>{% endfor %}
   </tbody></table>
 

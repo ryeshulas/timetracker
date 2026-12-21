@@ -13,7 +13,7 @@
   <td class="num">{{ r.seconds|hm }}</td>
   <td>{% if st %}<span class="badge {{ st }}">{{ st }}</span>{% endif %}</td>
   <td>{% if r.invoice_id %}<a href="/invoices/{{ r.invoice_id }}">#{{ r.invoice_number }}</a> <span class="muted">{{ r.invoice_status }}</span>{% elif r.imported_state %}<span class="muted">previous app</span>{% endif %}</td>
-  <td><a class="btn sm" href="/entries/{{ r.id }}?back={{ request.full_path|urlencode }}">Edit</a></td>
+  <td><a class="btn sm edit" href="/entries/{{ r.id }}?back={{ request.full_path|urlencode }}">Edit</a></td>
 </tr>
 {% else %}<tr><td colspan="11" class="muted">No time entries match.</td></tr>{% endfor %}
 </tbody>

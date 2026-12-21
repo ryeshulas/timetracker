@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS projects (
     start_invoice_number INTEGER DEFAULT 1,
     status TEXT DEFAULT 'open',            -- open, paused, closed
     is_test INTEGER DEFAULT 0,
+    color TEXT,                            -- border color for the dashboard tile
     notes TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -191,6 +192,7 @@ MIGRATIONS = [
     ("clients", "invoice_email", "TEXT"),
     ("time_entries", "imported_state", "TEXT"),
     ("time_entries", "imported_ref", "TEXT"),
+    ("projects", "color", "TEXT"),
 ]
 
 

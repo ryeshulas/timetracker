@@ -9,7 +9,7 @@
   <td class="num"><a href="/entries?period=all&project_id={{ pid }}&task={{ k.name|urlencode }}">{{ k.nentries }}</a></td>
   <td class="num">{{ k.secs|hm }}</td><td class="num">{{ k.unbilled|hm }}</td>
   <td class="muted" style="font-size:12px;max-width:260px;white-space:pre-line">{{ (k.notes or '')|truncate(140) }}</td>
-  <td><a class="btn sm" href="/tasks/{{ k.id }}">Open</a></td></tr>
+  <td><a class="btn sm edit" href="/tasks/{{ k.id }}">Edit</a></td></tr>
 {% else %}<tr><td colspan="10" class="muted">No tasks yet.</td></tr>{% endfor %}
 </tbody>
 {% if tasks %}<tfoot><tr><td colspan="6">{{ tasks|length }} tasks</td><td class="num">{{ tasks|sum(attribute='secs')|hm }}</td><td class="num">{{ tasks|sum(attribute='unbilled')|hm }}</td><td colspan="2"></td></tr></tfoot>{% endif %}

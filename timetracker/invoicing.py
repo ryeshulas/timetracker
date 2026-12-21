@@ -240,11 +240,12 @@ def run_auto_invoices():
 
 
 def awaiting_review():
-    return q("""SELECT i.*, c.name AS client_name, p.name AS project_name FROM invoices i
+    return q("""SELECT i.*, c.name AS client_name, p.name AS project_name, COALESCE(p.is_test, 0) AS is_test FROM invoices i
                 LEFT JOIN clients c ON c.id = i.client_id LEFT JOIN projects p ON p.id = i.project_id
                 WHERE i.status = 'created' ORDER BY i.invoice_date""")
 
 
 def overdue():
-    return q("""SELECT i.*, c.name AS client_name FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+    return q("""SELECT i.*, c.name AS client_name, COALESCE(p.is_test, 0) AS is_test FROM invoices i
+                LEFT JOIN clients c ON c.id = i.client_id LEFT JOIN projects p ON p.id = i.project_id
                 WHERE i.status = 'sent' AND i.due_date < ? ORDER BY i.due_date""", (today().isoformat(),))

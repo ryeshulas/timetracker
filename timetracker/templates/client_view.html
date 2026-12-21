@@ -11,7 +11,7 @@
     <td>{% for ph in x.phones %}{{ ph.number }} <span class="muted">({{ ph.type }})</span><br>{% endfor %}</td>
     <td>{% for em in x.emails %}{{ em.email }}{% if em.is_primary %} <span class="badge">primary</span>{% endif %}<br>{% endfor %}</td>
     <td>{% if x.c.receive_invoices %}Yes, to {{ x.c.invoice_email }}{% else %}<span class="muted">No</span>{% endif %}</td>
-    <td><a class="btn sm" href="/contacts/{{ x.c.id }}">Edit</a></td></tr>
+    <td><a class="btn sm edit" href="/contacts/{{ x.c.id }}">Edit</a></td></tr>
     {% if x.c.notes %}<tr><td colspan="6" class="muted" style="border-top:none;padding-top:0">Notes: {{ x.c.notes }}</td></tr>{% endif %}
   {% else %}<tr><td colspan="6" class="muted">No contacts yet.</td></tr>{% endfor %}
   </tbody></table>

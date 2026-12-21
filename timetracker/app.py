@@ -19,6 +19,9 @@ from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month
 
 TASK_STATUSES = [("planned", "Planned"), ("in_progress", "In progress"), ("completed", "Completed")]
 PHONE_TYPES = ["business", "mobile", "home", "other"]
+PROJECT_COLORS = [("#2563eb", "Blue"), ("#0d9488", "Teal"), ("#16a34a", "Green"), ("#ca8a04", "Gold"),
+                  ("#ea580c", "Orange"), ("#dc2626", "Red"), ("#db2777", "Pink"), ("#7c3aed", "Purple"),
+                  ("#6b7280", "Gray"), ("#1d2730", "Black")]
 
 
 def _secret_key():
@@ -56,6 +59,7 @@ def create_app():
                                  shortdate=short_date, hours=hours)
     app.jinja_env.globals.update(TASK_STATUSES=TASK_STATUSES, CYCLES=invoicing.CYCLES,
                                  INVOICE_STATUSES=invoicing.INVOICE_STATUSES, PHONE_TYPES=PHONE_TYPES,
+                                 PROJECT_COLORS=PROJECT_COLORS,
                                  line_amount=invoicing.line_amount)
 
     # ------------------------------------------------------------------ auth
@@ -173,8 +177,9 @@ def create_app():
     def project_list(open_only=False):
         sql = """SELECT p.*, c.name AS client_name, c.number AS client_number FROM projects p
                  LEFT JOIN clients c ON c.id = p.client_id"""
+        sql += " WHERE 1=1" + no_test()
         if open_only:
-            sql += " WHERE p.status != 'closed'"
+            sql += " AND p.status != 'closed'"
         return q(sql + " ORDER BY CASE p.status WHEN 'open' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, p.is_test, p.name")
 
     def task_rows(project_id):
@@ -202,7 +207,20 @@ def create_app():
     def inject():
         if not session.get("auth"):
             return {}
-        return {"active_timers": timers.active_timers(), "me": settings()}
+        return {"active_timers": timers.active_timers(), "me": settings(), "show_test": show_test()}
+
+    def show_test():
+        """Global switch: test projects (and their tasks, time and invoices) are hidden unless this is on."""
+        return settings().get("show_test") == "1"
+
+    def no_test(alias="p"):
+        return "" if show_test() else f" AND COALESCE({alias}.is_test, 0) = 0"
+
+    @app.route("/prefs/show-test", methods=["POST"])
+    def pref_show_test():
+        ex("INSERT OR REPLACE INTO settings(key, value) VALUES ('show_test', ?)",
+           ("1" if request.form.get("show") else "0",))
+        return back(url_for("dashboard"))
 
     # ------------------------------------------------------------- dashboard
     @app.route("/")
@@ -216,7 +234,7 @@ def create_app():
                           GROUP BY ym ORDER BY ym DESC""", (p["id"],))
             exp = q("SELECT COALESCE(SUM(amount),0) AS a FROM expenses WHERE project_id = ? AND invoice_id IS NULL",
                     (p["id"],), one=True)["a"]
-            summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B %Y"),
+            summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B '%y"),
                                                     last=month_bounds(int(m["ym"][:4]), int(m["ym"][5:]))[1].isoformat())
                                                for m in months],
                             "total": sum(m["secs"] for m in months), "expenses": exp})
@@ -231,8 +249,8 @@ def create_app():
             entries = q(sql, args)
         summary = [s for s in summary if s["p"]["status"] == "open" or s["total"] or s["expenses"]]
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
-                               state=state, board=board, entries=entries, tasks=tasks, review=invoicing.awaiting_review(),
-                               overdue=invoicing.overdue(),
+                               state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
+                               overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
                                inv_total=lambda i: invoicing.totals(i)["total"])
 
     # -------------------------------------------------------------- settings
@@ -312,7 +330,7 @@ def create_app():
                              "phones": q("SELECT * FROM contact_phones WHERE contact_id = ?", (t["id"],)),
                              "emails": q("SELECT * FROM contact_emails WHERE contact_id = ? ORDER BY is_primary DESC",
                                          (t["id"],))})
-        projects = q("SELECT * FROM projects WHERE client_id = ? ORDER BY name", (cid,))
+        projects = q("SELECT * FROM projects p WHERE client_id = ?" + no_test() + " ORDER BY name", (cid,))
         return render_template("client_view.html", c=c, contacts=contacts, projects=projects)
 
     @app.route("/clients/<int:cid>/delete", methods=["POST"])
@@ -389,8 +407,8 @@ def create_app():
         rows = q("""SELECT p.*, c.name AS client_name,
                       (SELECT COALESCE(SUM(e.seconds),0) FROM time_entries e JOIN tasks k ON k.id=e.task_id
                        WHERE k.project_id = p.id AND e.invoice_id IS NULL AND e.imported_state IS NULL) AS unbilled
-                    FROM projects p LEFT JOIN clients c ON c.id = p.client_id
-                    ORDER BY p.status DESC, p.is_test, p.name""")
+                    FROM projects p LEFT JOIN clients c ON c.id = p.client_id WHERE 1=1""" + no_test() + """
+                    ORDER BY CASE p.status WHEN 'open' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END, p.is_test, p.name""")
         return render_template("projects.html", projects=rows)
 
     def _save_project(pid=None):
@@ -405,18 +423,19 @@ def create_app():
                 next_bill = next_day_of_month(c["invoice_day"], today() + timedelta(days=1)).isoformat()
         vals = (client_id, form("name", ""), form("start_date"), form("end_date"), cycle, next_bill,
                 num("hourly_rate", 0.0), num("fixed_fee"), num("start_invoice_number", 1, int),
-                (form("status", "open") if form("status", "open") in ("open", "paused", "closed") else "open"), 1 if request.form.get("is_test") else 0, form("notes"))
+                (form("status", "open") if form("status", "open") in ("open", "paused", "closed") else "open"), 1 if request.form.get("is_test") else 0, form("notes"),
+                form("color") if form("color") in dict(PROJECT_COLORS) else None)
         if not vals[1]:
             flash("Project name is required.", "err")
             return None
         if pid:
             ex("""UPDATE projects SET client_id=?, name=?, start_date=?, end_date=?, billing_cycle=?, next_billing_date=?,
-                  hourly_rate=?, fixed_fee=?, start_invoice_number=?, status=?, is_test=?, notes=? WHERE id=?""",
+                  hourly_rate=?, fixed_fee=?, start_invoice_number=?, status=?, is_test=?, notes=?, color=? WHERE id=?""",
                (*vals, pid))
             return pid
         return ex("""INSERT INTO projects(client_id, name, start_date, end_date, billing_cycle, next_billing_date,
-                     hourly_rate, fixed_fee, start_invoice_number, status, is_test, notes)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
+                     hourly_rate, fixed_fee, start_invoice_number, status, is_test, notes, color)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", vals)
 
     @app.route("/projects/new", methods=["GET", "POST"])
     def project_new():
@@ -627,6 +646,7 @@ def create_app():
                         i.number AS invoice_number, i.status AS invoice_status
                  FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
                  LEFT JOIN clients c ON c.id = p.client_id LEFT JOIN invoices i ON i.id = e.invoice_id WHERE 1=1"""
+        sql += "" if f.get("project_id") else no_test()  # a test project picked on purpose still shows
         args = []
         if f.get("date_from"):
             sql += " AND e.entry_date >= ?"
@@ -690,7 +710,8 @@ def create_app():
                             headers={"Content-Disposition": "attachment; filename=time-entries.csv"})
         return render_template("entries.html", rows=rows, f=f, total=total, amount=amount,
                                clients=q("SELECT * FROM clients ORDER BY name"), projects=project_list(),
-                               tasks=q("SELECT DISTINCT name FROM tasks ORDER BY name"),
+                               tasks=q("SELECT DISTINCT k.name FROM tasks k JOIN projects p ON p.id = k.project_id WHERE 1=1"
+                                       + no_test() + " ORDER BY k.name"),
                                billing_state=invoicing.billing_state)
 
     @app.route("/entries/bulk", methods=["POST"])
@@ -769,7 +790,7 @@ def create_app():
         a = request.args
         sql = """SELECT i.*, c.name AS client_name, c.number AS client_number, p.name AS project_name, p.is_test
                  FROM invoices i LEFT JOIN clients c ON c.id = i.client_id LEFT JOIN projects p ON p.id = i.project_id
-                 WHERE 1=1"""
+                 WHERE 1=1""" + no_test()
         args = []
         for key, col in (("client_number", "c.number"), ("client_name", "c.name"), ("project", "p.name")):
             if a.get(key):
@@ -924,15 +945,15 @@ def create_app():
         hours_rows = q("""SELECT c.name AS client, strftime('%m', e.entry_date) AS m, SUM(e.seconds) AS secs
                           FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
                           LEFT JOIN clients c ON c.id = p.client_id
-                          WHERE strftime('%Y', e.entry_date) = ? AND p.is_test = 0 AND k.billable = 1
+                          WHERE strftime('%Y', e.entry_date) = ? AND k.billable = 1""" + no_test() + """
                           GROUP BY client, m""", (y,))
         invs = q("""SELECT i.*, c.name AS client FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
                     LEFT JOIN projects p ON p.id = i.project_id
-                    WHERE i.status != 'cancelled' AND COALESCE(p.is_test, 0) = 0
+                    WHERE i.status != 'cancelled'""" + no_test() + """
                       AND (strftime('%Y', i.invoice_date) = ? OR strftime('%Y', i.paid_date) = ?)""", (y, y))
         exps = q("""SELECT c.name AS client, strftime('%m', x.expense_date) AS m, SUM(x.amount) AS amt
                     FROM expenses x JOIN projects p ON p.id = x.project_id LEFT JOIN clients c ON c.id = p.client_id
-                    WHERE strftime('%Y', x.expense_date) = ? AND p.is_test = 0 GROUP BY client, m""", (y,))
+                    WHERE strftime('%Y', x.expense_date) = ?""" + no_test() + """ GROUP BY client, m""", (y,))
         months = [date(year, m, 1).strftime("%b") for m in range(1, 13)]
         table = {}
 
@@ -952,7 +973,7 @@ def create_app():
         prev = q("""SELECT c.name AS client, strftime('%m', e.entry_date) AS m, SUM(e.seconds / 3600.0 * p.hourly_rate) AS amt
                     FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
                     LEFT JOIN clients c ON c.id = p.client_id
-                    WHERE e.invoice_id IS NULL AND e.imported_state IS NOT NULL AND p.is_test = 0
+                    WHERE e.invoice_id IS NULL AND e.imported_state IS NOT NULL""" + no_test() + """
                       AND strftime('%Y', e.entry_date) = ? GROUP BY client, m""", (y,))
         for r in prev:
             amt = round(r["amt"] or 0, 2)
@@ -1026,6 +1047,81 @@ def create_app():
             return redirect(url_for("project_view", pid=pid))
         return render_template("import.html", projects=project_list(), step="tasks", text=text, filename=filename,
                                items=items, problems=problems, pid=pid)
+
+    def _period_entries(pid, period_iso):
+        """Time entries of a project in the month an old invoice covers that aren't on an invoice here yet."""
+        first = parse_date(period_iso)
+        last = month_bounds(first.year, first.month)[1]
+        return q("""SELECT e.* FROM time_entries e JOIN tasks k ON k.id = e.task_id
+                    WHERE k.project_id = ? AND e.invoice_id IS NULL AND e.entry_date BETWEEN ? AND ?""",
+                 (pid, first.isoformat(), last.isoformat()))
+
+    @app.route("/import/invoices", methods=["POST"])
+    def import_invoices():
+        import json
+        from .invoice_import import parse_invoice
+        pid = num("project_id", cast=int)
+        p = q("SELECT * FROM projects WHERE id = ?", (pid,), one=True) if pid else None
+        if not p:
+            flash("Choose the project the invoices belong to.", "err")
+            return redirect(url_for("import_page"))
+        status = form("status", "paid") if form("status") in ("paid", "sent") else "paid"
+        link = bool(request.form.get("link_entries"))
+        if request.form.get("action") == "import":
+            invs = json.loads(request.form.get("payload") or "[]")
+        else:
+            invs, errors = [], []
+            for f in request.files.getlist("files"):
+                if not f.filename:
+                    continue
+                try:
+                    invs.append(parse_invoice(f.read(), f.filename))
+                except Exception as e:  # noqa: BLE001 - report the bad file and carry on
+                    errors.append(f"{f.filename}: {e}")
+            for e in errors:
+                flash(f"Skipped {e}", "err")
+            if not invs:
+                return redirect(url_for("import_page"))
+            invs.sort(key=lambda i: i["number"])
+        existing = {r["number"] for r in q("SELECT number FROM invoices WHERE client_id IS ? OR project_id = ?",
+                                            (p["client_id"], pid))}
+        for inv in invs:
+            inv["duplicate"] = inv["number"] in existing
+            ents = _period_entries(pid, inv["period"]) if inv["period"] else []
+            inv["entry_count"] = len(ents)
+            inv["entry_hours"] = round(sum(e["seconds"] for e in ents) / 3600, 2)
+        if request.form.get("action") != "import":
+            return render_template("import.html", projects=project_list(), step="invoices", invs=invs, pid=pid,
+                                   status=status, link=link, payload=json.dumps(invs), p=p)
+        db = get_db()
+        made = linked = 0
+        for inv in invs:
+            if inv["duplicate"] or not inv["invoice_date"]:
+                continue
+            first = parse_date(inv["period"]) if inv["period"] else None
+            iid = db.execute(
+                """INSERT INTO invoices(project_id, client_id, number, invoice_date, due_date, status, period_label,
+                                        paid_date, paid_amount, notes)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (pid, p["client_id"], inv["number"], inv["invoice_date"], inv["due_date"], status,
+                 f"Services for {first.strftime('%B %Y')}" if first else None,
+                 (inv["due_date"] or inv["invoice_date"]) if status == "paid" else None,
+                 inv["total"] if status == "paid" else None,
+                 f"Imported from {inv['filename']}")).lastrowid
+            for n, l in enumerate(inv["lines"]):
+                db.execute("""INSERT INTO invoice_lines(invoice_id, kind, description, qty, unit_price, position)
+                              VALUES (?, 'time', ?, ?, ?, ?)""", (iid, l["description"], l["qty"], l["unit_price"], n))
+            if link and first:
+                ids = [e["id"] for e in _period_entries(pid, inv["period"])]
+                if ids:
+                    marks = ",".join("?" * len(ids))
+                    db.execute(f"UPDATE time_entries SET invoice_id = ?, imported_state = NULL WHERE id IN ({marks})",
+                               [iid, *ids])
+                    linked += len(ids)
+            made += 1
+        db.commit()
+        flash(f"Imported {made} invoice(s)" + (f" and attached {linked} time entries to them." if link else "."), "ok")
+        return redirect(url_for("invoices"))
 
     @app.route("/export/all.xlsx")
     def export_all():

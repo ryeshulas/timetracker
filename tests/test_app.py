@@ -178,7 +178,7 @@ def test_dashboard_and_pages(client):
                 "/projects/1?tab=invoices", "/projects/1?tab=notes", "/projects/1?tab=settings", "/tasks/1",
                 "/entries/1", "/clients/1", "/settings", "/backup", "/invoices/new?project_id=1"]:
         assert client.get(url).status_code == 200, url
-    assert "November 2026" in client.get("/").data.decode()
+    assert "November &#39;26" in client.get("/").data.decode()
     r = client.post("/tasks/1/move", json={"status": "completed", "order": [1]})
     assert r.get_json()["ok"]
 
@@ -366,3 +366,54 @@ def test_round2_invoice_screen_dashboard_reports(client):
     rep = client.get("/reports?year=2026&format=csv").data.decode()
     paid = [l for l in rep.splitlines() if ",paid," in l][0].split(",")
     assert float(paid[1 + 10]) == 450.0  # October: 3h x $150 from the previous app
+
+
+def test_show_test_toggle_and_color(client):
+    make_project(client, color="#16a34a")
+    client.post("/projects/new", data={"name": "Practice", "billing_cycle": "adhoc", "is_test": "on", "status": "open"})
+    client.post("/projects/2/tasks", data={"name": "Practice task"})
+    client.post("/entries/new", data={"task_id": "3", "entry_date": "2026-11-03", "total": "1:00"})
+    assert b"Practice" not in client.get("/projects").data
+    assert b"Practice task" not in client.get("/entries?period=all").data
+    assert b"border-color:#16a34a" in client.get("/").data
+    assert b'/projects/1?tab=settings">Edit' in client.get("/projects").data
+    client.post("/prefs/show-test", data={"show": "1"})
+    assert b"Practice" in client.get("/projects").data
+    assert b"Practice task" in client.get("/entries?period=all").data
+    client.post("/prefs/show-test", data={})
+    assert b"Practice" not in client.get("/").data
+
+
+def test_import_old_excel_invoices(client):
+    from timetracker.exports import to_xlsx
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-09-03", "total": "4:45"})
+    client.post("/entries/bulk", data={"entry_id": ["1"], "imported_state": "paid"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-09-10", "total": "1:00"})
+    inv = {"number": "007", "invoice_date": "2026-10-02", "due_date": "2026-10-16", "notes": None, "terms": None,
+           "period_label": None}
+    lines = [{"description": "Pricing Matrix", "qty": 4.75, "unit_price": 150, "kind": "time"},
+             {"description": "Weekly Call", "qty": 1.0, "unit_price": 150, "kind": "time"}]
+    data = to_xlsx(inv, {"name": "Acme LLC", "address": ""}, None, {"my_name": "X"},
+                   {"work": lines, "expenses": [], "subtotal": 862.5, "expense_subtotal": 0, "total": 862.5})
+    r = client.post("/import/invoices", data={"project_id": "1", "status": "paid", "link_entries": "1",
+                                              "files": [(io.BytesIO(data), "Invoice - September.xlsx")]},
+                    content_type="multipart/form-data")
+    page = r.data.decode()
+    assert "007" in page and "$862.50" in page and "2 entries, 5.75 h" in page
+    import re as _re
+    payload = _re.search(r'<textarea name="payload" hidden>(.*?)</textarea>', page, _re.S).group(1)
+    import html as _html
+    client.post("/import/invoices", data={"project_id": "1", "status": "paid", "link_entries": "1",
+                                          "action": "import", "payload": _html.unescape(payload)})
+    with client.app.app_context():
+        from timetracker.db import q
+        i = q("SELECT * FROM invoices", one=True)
+        assert (i["number"], i["status"], i["period_label"]) == ("007", "paid", "Services for September 2026")
+        assert invoicing.totals(i["id"])["total"] == 862.5
+        assert q("SELECT COUNT(*) FROM time_entries WHERE invoice_id = ?", (i["id"],), one=True)[0] == 2
+        assert invoicing.next_invoice_number(1) == "010"  # project starts at 10
+    # report counts the invoice once, not again for the previous-app entry
+    rep = client.get("/reports?year=2026&format=csv").data.decode()
+    paid = [l for l in rep.splitlines() if ",paid," in l][0].split(",")
+    assert float(paid[-1]) == 862.5

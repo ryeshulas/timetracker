@@ -13,9 +13,9 @@
     {% for i in overdue %}<div style="margin-top:6px"><a href="/invoices/{{ i.id }}">#{{ i.number }}</a> · {{ i.client_name or '' }} · due {{ i.due_date|shortdate }} · {{ inv_total(i.id)|money }}</div>{% endfor %}</div>{% endif %}
 </div>
 {% endif %}
-<div class="grid">
+<div class="tiles">
 {% for s in summary %}
-  <div class="card">
+  <div class="card ptile {{ 'colored' if s.p.color }}" {% if s.p.color %}style="border-color:{{ s.p.color }}"{% endif %}>
     <div style="display:flex;justify-content:space-between;gap:8px">
       <div><a href="/projects/{{ s.p.id }}"><b>{{ s.p.name }}</b></a>{% if s.p.is_test %} <span class="badge test">test</span>{% endif %}
       <div class="muted">{{ s.p.client_name or 'No client' }} · {{ s.p.hourly_rate|money }}/hr</div></div>
@@ -33,7 +33,7 @@
 </div>
 
 {% if projects %}
-<div class="ftabs noprint">{% for p in projects %}<a class="{{ 'on' if p.id==pid }}" href="?project={{ p.id }}&view={{ view }}">{{ p.name }}{% if p.status=='paused' %} (paused){% endif %}{% if p.is_test %} (test){% endif %}</a>{% endfor %}</div>
+<div class="ftabs noprint">{% for p in projects %}<a class="{{ 'on' if p.id==pid }}" href="?project={{ p.id }}&view={{ view }}">{% if p.color %}<span class="swatch" style="background:{{ p.color }}"></span>{% endif %}{{ p.name }}{% if p.status=='paused' %} (paused){% endif %}{% if p.is_test %} (test){% endif %}</a>{% endfor %}</div>
 <div class="tabpanel">
 {% with base_url='?project=%d&'|format(pid), view_param='view', current=view, extra_tabs=[('none','Hide')], keep={'project': pid} %}{% include "_view_tabs.html" %}{% endwith %}
 <div style="margin-top:14px">

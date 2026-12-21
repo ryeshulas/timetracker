@@ -1,11 +1,12 @@
 {% extends "base.html" %}{% block body %}
 <div class="row" style="justify-content:space-between"><h1>Projects</h1><a class="btn primary" href="/projects/new">+ New project</a></div>
-<table><thead><tr><th>Project</th><th>Client</th><th>Status</th><th>Billing</th><th class="num">Rate</th><th>Next invoice</th><th class="num">Unbilled</th></tr></thead><tbody>
+<table><thead><tr><th>Project</th><th>Client</th><th>Status</th><th>Billing</th><th class="num">Rate</th><th>Next invoice</th><th class="num">Unbilled</th><th></th></tr></thead><tbody>
 {% for p in projects %}<tr>
-  <td><a href="/projects/{{ p.id }}">{{ p.name }}</a>{% if p.is_test %} <span class="badge test">test</span>{% endif %}</td>
+  <td>{% if p.color %}<span class="swatch" style="background:{{ p.color }}"></span>{% endif %}<a href="/projects/{{ p.id }}">{{ p.name }}</a>{% if p.is_test %} <span class="badge test">test</span>{% endif %}</td>
   <td>{{ p.client_name or '' }}</td><td><span class="badge {{ p.status }}">{{ p.status }}</span></td>
   <td>{{ CYCLES[p.billing_cycle] }}</td><td class="num">{{ p.hourly_rate|money }}</td>
-  <td>{{ p.next_billing_date|shortdate if p.billing_cycle != 'adhoc' else '—' }}</td><td class="num">{{ p.unbilled|hm }}</td></tr>
-{% else %}<tr><td colspan="7" class="muted">No projects yet.</td></tr>{% endfor %}
+  <td>{{ p.next_billing_date|shortdate if p.billing_cycle != 'adhoc' else '—' }}</td><td class="num">{{ p.unbilled|hm }}</td>
+  <td><a class="btn sm edit" href="/projects/{{ p.id }}?tab=settings">Edit</a></td></tr>
+{% else %}<tr><td colspan="8" class="muted">No projects yet.</td></tr>{% endfor %}
 </tbody></table>
 {% endblock %}
