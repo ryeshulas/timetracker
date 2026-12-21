@@ -936,6 +936,7 @@ def create_app():
         due = (today() + timedelta(days=(p["due_days"] if p and p["due_days"] is not None else 14))).isoformat()
         return render_template("invoice_new.html", projects=projects, pid=pid, p=p, entries=entries, expenses=expenses,
                                tasks=tasks, f=f, today=today().isoformat(), due=due,
+                               rounding=settings().get("rounding_minutes") or "0",
                                number=invoicing.next_invoice_number(pid) if pid else "")
 
     def _invoice_bundle(iid):

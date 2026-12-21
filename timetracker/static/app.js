@@ -171,3 +171,33 @@ document.addEventListener('submit', e => {
   const b = e.target.querySelector('button[data-once]');
   if(b){ setTimeout(() => { b.disabled = true; b.textContent = 'Sending…'; }, 0); }
 });
+// New invoice: expected amount, worked out the same way the invoice is made
+(function(){
+  const f = document.getElementById('newinv'); if(!f) return;
+  const rate = parseFloat(f.dataset.rate) || 0, step = parseInt(f.dataset.step) || 0;
+  const body = document.getElementById('expected-lines'), totalEl = document.getElementById('expected-total');
+  const money = v => '$' + v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const r2 = v => Math.round((v + Number.EPSILON) * 100) / 100;
+  const hrs = secs => { let m = secs / 60; if(step > 0) m = Math.ceil(Math.round(m * 1e6) / 1e6 / step) * step; return r2(m / 60); };
+  function calc(){
+    const groups = new Map();
+    f.querySelectorAll('input[name=entry_id]:checked').forEach(c => {
+      const name = (c.dataset.task || '').trim(), key = name.replace(/\s+/g, ' ').toLowerCase();
+      const g = groups.get(key) || {name, secs: 0}; g.secs += parseInt(c.dataset.secs) || 0; groups.set(key, g);
+    });
+    const lines = [];
+    const fee = f.querySelector('[name=include_fee]');
+    if(fee && fee.checked){ const amt = parseFloat(f.querySelector('[name=fixed_fee]').value) || 0;
+      if(amt) lines.push([f.querySelector('[name=fee_label]').value || 'Fee', '', '', amt]); }
+    groups.forEach(g => { const h = hrs(g.secs); lines.push([g.name, h.toFixed(2), money(rate), r2(h * rate)]); });
+    let exp = 0; f.querySelectorAll('input[name=expense_id]:checked').forEach(c => exp += parseFloat(c.dataset.amount) || 0);
+    if(exp) lines.push(['Expenses', '', '', r2(exp)]);
+    body.textContent = '';
+    lines.forEach(l => { const tr = document.createElement('tr');
+      [l[0], l[1], l[2], money(l[3])].forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if(i) td.className = 'num'; tr.appendChild(td); });
+      body.appendChild(tr); });
+    if(!lines.length){ const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 4; td.className = 'muted'; td.textContent = 'Nothing ticked yet.'; tr.appendChild(td); body.appendChild(tr); }
+    totalEl.textContent = money(r2(lines.reduce((s, l) => s + l[3], 0)));
+  }
+  f.addEventListener('change', calc); f.addEventListener('input', calc); calc();
+})();

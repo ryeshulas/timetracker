@@ -12,8 +12,8 @@
   <h2>Invoices</h2>
   <div class="grid">
     <div><label>Footer text</label><input name="invoice_footer" value="{{ s.invoice_footer or '' }}"></div>
-    <div><label>Invoice number digits (3 gives 009)</label><input type="number" min="1" max="8" name="invoice_number_width" value="{{ s.invoice_number_width or 3 }}"></div>
-    <div><label>Round each task's hours up to (minutes, 0 = exact)</label>
+    <div><label title="3 gives 009">Invoice number digits</label><input type="number" min="1" max="8" name="invoice_number_width" value="{{ s.invoice_number_width or 3 }}"></div>
+    <div><label title="Each task's total hours on an invoice are rounded up to this">Round task hours up to</label>
       <select name="rounding_minutes">{% for m in ['0','6','15','30'] %}<option value="{{ m }}" {{ 'selected' if (s.rounding_minutes or '0')==m }}>{{ 'Exact' if m=='0' else m+' minutes' }}</option>{% endfor %}</select></div>
   </div>
   <h2>Invoice emails</h2>
