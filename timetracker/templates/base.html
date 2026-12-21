@@ -7,7 +7,7 @@
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
 <meta name="theme-color" content="#104862"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Time Tracker">
-<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}"></head>
+<link rel="stylesheet" href="{{ asset('app.css') }}"></head>
 <body>
 {% if session.auth %}
 <header class="top">
@@ -43,5 +43,5 @@
 {% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}{% endwith %}
 {% block body %}{% endblock %}
 </main>
-<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script src="{{ asset('app.js') }}"></script>
 </body></html>

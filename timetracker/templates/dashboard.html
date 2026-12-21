@@ -50,11 +50,13 @@
     <details class="projection" data-pid="{{ s.p.id }}" data-hours="{{ s.cur.hours }}" data-rate="{{ s.cur.rate }}" data-amount="{{ s.cur.amount }}">
       <summary>Project {{ s.cur.label }} total</summary>
       <div class="projection-box">
-        <div class="muted" style="font-size:12px">So far in {{ s.cur.label }} (unbilled, as it would be invoiced): <b>{{ '%.2f'|format(s.cur.hours) }} h · {{ s.cur.amount|money }}</b>{% if s.cur.fee %} incl. {{ s.cur.fee|money }} monthly fee{% endif %}</div>
-        <div class="row" style="margin-top:6px;align-items:center">
-          <label class="inline">More hours I expect: <input type="number" min="0" step="0.25" class="proj-extra" style="width:90px" placeholder="3"></label>
-        </div>
-        <div class="proj-result" style="margin-top:6px">Projected: <b class="proj-hours">{{ '%.2f'|format(s.cur.hours) }} h</b> · <b class="proj-amount" style="font-size:16px">{{ s.cur.amount|money }}</b></div>
+        <table class="proj-table"><tbody>
+          <tr><td>Entered so far in {{ s.cur.label }}<div class="muted" style="font-size:11px">unbilled, rounded as on the invoice{% if s.cur.fee %}, incl. {{ s.cur.fee|money }} monthly fee{% endif %}</div></td>
+              <td class="num">{{ '%.2f'|format(s.cur.hours) }} h</td><td class="num">{{ s.cur.amount|money }}</td></tr>
+          <tr><td><label class="inline">More hours I expect <input type="number" min="0" step="0.25" class="proj-extra" style="width:64px" placeholder="0" inputmode="decimal"></label></td>
+              <td class="num proj-extra-h">0.00 h</td><td class="num proj-extra-amt">$0.00</td></tr>
+          <tr class="proj-total"><td><b>Projected {{ s.cur.label }} total</b></td><td class="num"><b class="proj-hours">{{ '%.2f'|format(s.cur.hours) }} h</b></td><td class="num"><b class="proj-amount">{{ s.cur.amount|money }}</b></td></tr>
+        </tbody></table>
       </div>
     </details>
     {% if s.p.next_billing_date and s.p.billing_cycle != 'adhoc' %}<div class="muted" style="font-size:12px;margin-top:6px">Next invoice {{ s.p.next_billing_date|longdate }}</div>{% endif %}

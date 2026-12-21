@@ -224,16 +224,23 @@ document.addEventListener('change', async e => {
   if(r.ok) window.location.reload(); else { sel.disabled = false; sel.style.borderColor = '#b42318'; sel.title = 'Could not move the task. Try again.'; }
 });
 // Dashboard: project this month's total with extra hours you still expect to work (remembered per project)
-document.querySelectorAll('details.projection').forEach(d => {
-  const input = d.querySelector('.proj-extra'), key = 'proj-extra-' + d.dataset.pid;
+function projCalc(d){
+  const input = d.querySelector('.proj-extra'); if(!input) return;
   const base = parseFloat(d.dataset.amount) || 0, hours = parseFloat(d.dataset.hours) || 0, rate = parseFloat(d.dataset.rate) || 0;
   const money = v => '$' + v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  const calc = () => {
-    const extra = Math.max(0, parseFloat(input.value) || 0);
-    d.querySelector('.proj-hours').textContent = (hours + extra).toFixed(2) + ' h';
-    d.querySelector('.proj-amount').textContent = money(Math.round((base + extra * rate) * 100) / 100);
-    try { if(input.value) localStorage.setItem(key, input.value); else localStorage.removeItem(key); } catch(_) {}
-  };
-  try { const saved = localStorage.getItem(key); if(saved){ input.value = saved; d.open = true; } } catch(_) {}
-  input.addEventListener('input', calc); calc();
+  const extra = Math.max(0, parseFloat(String(input.value).replace(',', '.')) || 0);
+  const extraAmt = Math.round(extra * rate * 100) / 100;
+  d.querySelector('.proj-extra-h').textContent = extra.toFixed(2) + ' h';
+  d.querySelector('.proj-extra-amt').textContent = money(extraAmt);
+  d.querySelector('.proj-hours').textContent = (hours + extra).toFixed(2) + ' h';
+  d.querySelector('.proj-amount').textContent = money(Math.round((base + extraAmt) * 100) / 100);
+  try { const key = 'proj-extra-' + d.dataset.pid; if(input.value) localStorage.setItem(key, input.value); else localStorage.removeItem(key); } catch(_) {}
+}
+['input', 'change', 'keyup'].forEach(ev => document.addEventListener(ev, e => {
+  if(!e.target.classList || !e.target.classList.contains('proj-extra')) return;
+  const d = e.target.closest('details.projection'); if(d) projCalc(d);
+}));
+document.querySelectorAll('details.projection').forEach(d => {
+  try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid); if(saved){ d.querySelector('.proj-extra').value = saved; d.open = true; } } catch(_) {}
+  projCalc(d);
 });

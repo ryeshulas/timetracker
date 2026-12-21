@@ -7,6 +7,7 @@ import secrets
 import time
 from datetime import date, datetime, timedelta
 from functools import wraps
+from pathlib import Path
 
 from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template, request,
                    session, url_for)
@@ -53,6 +54,21 @@ def create_app():
         MAX_CONTENT_LENGTH=100 * 1024 * 1024,  # largest upload: 100 MB
     )
     app.teardown_appcontext(close_db)
+
+    # Cache busting: static links carry a hash of the file, so browsers always load the current
+    # app.js / app.css after an update instead of a stale cached copy.
+    import hashlib
+    _asset_v = {}
+
+    def asset(filename):
+        if filename not in _asset_v:
+            try:
+                data = (Path(app.static_folder) / filename).read_bytes()
+                _asset_v[filename] = hashlib.md5(data).hexdigest()[:10]  # noqa: S324 - not security
+            except OSError:
+                _asset_v[filename] = "0"
+        return url_for("static", filename=filename, v=_asset_v[filename])
+    app.jinja_env.globals["asset"] = asset
     if os.environ.get("TIMETRACKER_BEHIND_PROXY", "1") == "1":
         from werkzeug.middleware.proxy_fix import ProxyFix
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
