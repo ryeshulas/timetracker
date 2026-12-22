@@ -273,6 +273,7 @@ def connect(path=None):
 
 # Columns added after the first release. init_db adds any that an existing database lacks.
 MIGRATIONS = [
+    ("expenses", "billable", "INTEGER NOT NULL DEFAULT 1"),
     ("clients", "invoice_email", "TEXT"),
     ("time_entries", "imported_state", "TEXT"),
     ("time_entries", "imported_ref", "TEXT"),

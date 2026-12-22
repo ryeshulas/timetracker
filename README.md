@@ -166,4 +166,4 @@ On a project's Settings tab, **Rate changes** lets you set a new hourly rate tha
 
 ## Tax summary
 
-Reports › **Tax summary** shows income received in a year (by paid date) by client, and expenses by category, with a CSV download. Categorize project expenses on the project's Expenses tab; costs you don't bill to anyone go on Reports › **Business expenses**.
+Reports › **Tax summary** shows income received in a year (by paid date) by client, and expenses by category, with a CSV download. Categorize project expenses on the project's Expenses tab, and untick **Billable** on any you won't pass on to the client (they never go on an invoice but count as your own costs); costs not tied to a project go on Reports › **Business expenses**.

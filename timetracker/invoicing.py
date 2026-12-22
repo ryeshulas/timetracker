@@ -81,7 +81,7 @@ def unbilled_entries(project_id, date_from=None, date_to=None, task_ids=None, be
 
 
 def unbilled_expenses(project_id, before=None):
-    sql = "SELECT * FROM expenses WHERE project_id = ? AND invoice_id IS NULL"
+    sql = "SELECT * FROM expenses WHERE project_id = ? AND invoice_id IS NULL AND billable = 1"
     args = [project_id]
     if before:
         sql += " AND expense_date < ?"
@@ -186,7 +186,7 @@ def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_da
 
     if expense_ids:
         marks = ",".join("?" * len(expense_ids))
-        for e in db.execute(f"SELECT * FROM expenses WHERE id IN ({marks}) AND invoice_id IS NULL ORDER BY expense_date",
+        for e in db.execute(f"SELECT * FROM expenses WHERE id IN ({marks}) AND invoice_id IS NULL AND billable = 1 ORDER BY expense_date",
                             expense_ids).fetchall():
             desc = e["name"] + (f" - {e['description']}" if e["description"] else "")
             db.execute(
@@ -195,7 +195,7 @@ def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_da
                 (inv_id, desc, e["amount"], e["id"], pos),
             )
             pos += 1
-        db.execute(f"UPDATE expenses SET invoice_id = ? WHERE id IN ({marks}) AND invoice_id IS NULL",
+        db.execute(f"UPDATE expenses SET invoice_id = ? WHERE id IN ({marks}) AND invoice_id IS NULL AND billable = 1",
                    [inv_id, *expense_ids])
     if commit:
         db.commit()

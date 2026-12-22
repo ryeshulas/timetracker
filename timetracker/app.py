@@ -372,7 +372,7 @@ def create_app():
                 m["secs"] += e["seconds"]
                 m["amount"] += e["seconds"] / 3600 * invoicing.rate_for(p["id"], e["entry_date"], p["hourly_rate"] or 0)
             months = sorted(by_month.values(), key=lambda m: m["ym"], reverse=True)
-            exp = q("SELECT COALESCE(SUM(amount),0) AS a FROM expenses WHERE project_id = ? AND invoice_id IS NULL",
+            exp = q("SELECT COALESCE(SUM(amount),0) AS a FROM expenses WHERE project_id = ? AND invoice_id IS NULL AND billable = 1",
                     (p["id"],), one=True)["a"]
             summary.append({"p": p, "months": [dict(m, label=date(int(m["ym"][:4]), int(m["ym"][5:]), 1).strftime("%B '%y"),
                                                     last=month_bounds(int(m["ym"][:4]), int(m["ym"][5:]))[1].isoformat())
@@ -716,6 +716,12 @@ def create_app():
     # -------------------------------------------------------------- expenses
     RECEIPT_TYPES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic"}
 
+    def _billable_flag(default):
+        # the forms send billable_shown with the checkbox, so a missing checkbox means "not billable"
+        if not form("billable_shown"):
+            return default
+        return 1 if form("billable") else 0
+
     def _save_receipt(xid):
         f = request.files.get("receipt")
         if not f or not f.filename:
@@ -793,9 +799,10 @@ def create_app():
         if not form("name") or num("amount") is None:
             flash("Expense needs a name and an amount.", "err")
         else:
-            xid = ex("INSERT INTO expenses(project_id, expense_date, name, description, amount, category) VALUES (?,?,?,?,?,?)",
+            xid = ex("INSERT INTO expenses(project_id, expense_date, name, description, amount, category, billable) "
+                     "VALUES (?,?,?,?,?,?,?)",
                      (pid, form("expense_date", today().isoformat()), form("name"), form("description"), num("amount"),
-                      form("category") if form("category") in EXPENSE_CATEGORIES else None))
+                      form("category") if form("category") in EXPENSE_CATEGORIES else None, _billable_flag(1)))
             _save_receipt(xid)
             flash("Expense added.", "ok")
         return redirect(url_for("project_view", pid=pid, tab="expenses"))
@@ -807,9 +814,11 @@ def create_app():
             ex("DELETE FROM expenses WHERE id = ?", (xid,))
             flash("Expense deleted.", "ok")
         else:
-            ex("UPDATE expenses SET expense_date=?, name=?, description=?, amount=?, category=? WHERE id=?",
+            billable = x["billable"] if x["invoice_id"] else _billable_flag(x["billable"])  # billed ones stay billable
+            ex("UPDATE expenses SET expense_date=?, name=?, description=?, amount=?, category=?, billable=? WHERE id=?",
                (form("expense_date", x["expense_date"]), form("name", x["name"]), form("description"),
-                num("amount", x["amount"]), form("category") if form("category") in EXPENSE_CATEGORIES else None, xid))
+                num("amount", x["amount"]), form("category") if form("category") in EXPENSE_CATEGORIES else None,
+                billable, xid))
             _save_receipt(xid)
             flash("Expense saved.", "ok")
         return redirect(url_for("project_view", pid=x["project_id"], tab="expenses"))
@@ -1540,11 +1549,11 @@ def create_app():
             cats.setdefault(r["cat"] or "Uncategorized", {"business": 0.0, "project": 0.0, "n": 0})
             cats[r["cat"] or "Uncategorized"]["business"] += r["amt"]
             cats[r["cat"] or "Uncategorized"]["n"] += r["n"]
-        for r in q("""SELECT COALESCE(x.category, '') AS cat, SUM(x.amount) AS amt, COUNT(*) AS n FROM expenses x
+        for r in q("""SELECT COALESCE(x.category, '') AS cat, x.billable, SUM(x.amount) AS amt, COUNT(*) AS n FROM expenses x
                       JOIN projects p ON p.id = x.project_id WHERE strftime('%Y', x.expense_date) = ?""" + no_test() + """
-                      GROUP BY cat""", (y,)):
+                      GROUP BY cat, x.billable""", (y,)):
             cats.setdefault(r["cat"] or "Uncategorized", {"business": 0.0, "project": 0.0, "n": 0})
-            cats[r["cat"] or "Uncategorized"]["project"] += r["amt"]
+            cats[r["cat"] or "Uncategorized"]["project" if r["billable"] else "business"] += r["amt"]
             cats[r["cat"] or "Uncategorized"]["n"] += r["n"]
         order = {c: n for n, c in enumerate(EXPENSE_CATEGORIES + ["Uncategorized"])}
         cats = sorted(cats.items(), key=lambda kv: order.get(kv[0], 99))
@@ -1575,10 +1584,11 @@ def create_app():
             for r in q("SELECT expense_date, name, category, amount FROM business_expenses WHERE strftime('%Y', expense_date) = ? "
                        "ORDER BY expense_date", (y,)):
                 w.writerow(["", r["expense_date"], r["name"], r["category"] or "Uncategorized", r["amount"], "Business"])
-            for r in q("""SELECT x.expense_date, x.name, x.category, x.amount, p.name AS project FROM expenses x
+            for r in q("""SELECT x.expense_date, x.name, x.category, x.amount, x.billable, p.name AS project FROM expenses x
                           JOIN projects p ON p.id = x.project_id WHERE strftime('%Y', x.expense_date) = ?""" + no_test() + """
                           ORDER BY x.expense_date""", (y,)):
-                w.writerow(["", r["expense_date"], r["name"], r["category"] or "Uncategorized", r["amount"], r["project"]])
+                w.writerow(["", r["expense_date"], r["name"], r["category"] or "Uncategorized", r["amount"],
+                            r["project"] + ("" if r["billable"] else " (not billable)")])
             return Response(buf.getvalue(), mimetype="text/csv",
                             headers={"Content-Disposition": f"attachment; filename=tax-summary-{year}.csv"})
         return render_template("tax_summary.html", year=year, income=sorted(income.items()), cats=cats,

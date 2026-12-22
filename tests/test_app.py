@@ -905,3 +905,32 @@ def test_tax_summary_and_business_expenses(client):
     assert f"Total income,{total}" in csvt
     client.post("/expenses/business/2", data={"delete": "1"})
     assert "Mystery" not in client.get("/expenses?year=2026").data.decode()
+
+
+def test_non_billable_expense_never_invoiced(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/projects/1/expenses", data={"expense_date": "2026-11-05", "name": "Parking", "amount": "20",
+                                              "billable_shown": "1", "billable": "1"})
+    client.post("/projects/1/expenses", data={"expense_date": "2026-11-06", "name": "My lunch", "amount": "15",
+                                              "category": "Meals", "billable_shown": "1"})
+    page = client.get("/invoices/new?project_id=1").data.decode()
+    assert "Parking" in page and "My lunch" not in page
+    # even if posted directly it is not billed
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "expense_id": ["1", "2"],
+                                       "invoice_date": "2026-12-01"})
+    with client.app.app_context():
+        from timetracker import invoicing
+        from timetracker.db import q
+        assert [l["description"] for l in invoicing.totals(1)["expenses"]] == ["Parking"]
+        assert q("SELECT invoice_id FROM expenses WHERE id = 2", one=True)[0] is None
+    assert "be invoiced" in client.get("/projects/1?tab=expenses").data.decode()
+    # switch it to billable, and it becomes available
+    client.post("/expenses/2", data={"name": "My lunch", "amount": "15", "expense_date": "2026-11-06",
+                                     "billable_shown": "1", "billable": "1"})
+    assert "My lunch" in client.get("/invoices/new?project_id=1").data.decode()
+    # the tax summary counts a non-billable one as a business cost
+    client.post("/expenses/2", data={"name": "My lunch", "amount": "15", "expense_date": "2026-11-06",
+                                     "category": "Meals", "billable_shown": "1"})
+    csvt = client.get("/reports/tax?year=2026&format=csv").data.decode()
+    assert ",Meals,15.0,0.0,15.0" in csvt
