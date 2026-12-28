@@ -934,3 +934,44 @@ def test_non_billable_expense_never_invoiced(client):
                                      "category": "Meals", "billable_shown": "1"})
     csvt = client.get("/reports/tax?year=2026&format=csv").data.decode()
     assert ",Meals,15.0,0.0,15.0" in csvt
+
+
+def test_api_summary(client, monkeypatch):
+    make_project(client)
+    day = util.today().replace(day=1).isoformat()
+    client.post("/entries/new", data={"task_id": "1", "entry_date": day, "total": "2:30"})
+    key = "k" * 32
+    auth = {"Authorization": f"Bearer {key}"}
+    with client.application.test_client() as anon:
+        monkeypatch.delenv("TIMETRACKER_API_KEY", raising=False)
+        assert anon.get("/api/summary", headers=auth).status_code == 404  # off by default
+        monkeypatch.setenv("TIMETRACKER_API_KEY", "short")
+        assert anon.get("/api/summary", headers={"Authorization": "Bearer short"}).status_code == 404
+        monkeypatch.setenv("TIMETRACKER_API_KEY", key)
+        assert anon.get("/api/summary").status_code == 401
+        assert anon.get("/api/summary", headers={"Authorization": "Bearer nope"}).status_code == 401
+        assert anon.get("/api/summary?project=99", headers=auth).status_code == 404
+        card = anon.get("/api/summary?project=1", headers=auth).get_json()["projects"][0]
+        assert card["name"] == "Website"
+        rows = {r["label"]: r["value"] for r in card["rows"]}
+        assert rows["Acme LLC"] == "$150.00/hr" and rows["Unbilled hours"] == "2:30"
+        assert rows[util.today().strftime("%B '%y")] == "2:30 · $375.00"
+        assert "Next invoice" in rows
+        assert anon.post("/api/summary", headers=auth).status_code in (302, 405)  # read-only
+        assert anon.get("/projects", headers=auth).status_code == 302  # the key opens nothing else
+
+
+def test_api_summary_unpaid_invoices(client, monkeypatch):
+    make_project(client)
+    monkeypatch.setenv("TIMETRACKER_API_KEY", "k" * 32)
+    with client.app.app_context():
+        from timetracker.db import ex
+        for n, due in (("010", "2020-01-15"), ("011", "2999-01-15")):
+            iid = ex("INSERT INTO invoices(project_id, client_id, number, invoice_date, due_date, status) "
+                     "VALUES (1, 1, ?, '2020-01-01', ?, 'sent')", (n, due))
+            ex("INSERT INTO invoice_lines(invoice_id, kind, description, qty, unit_price) VALUES (?, 'time', 'Work', 2, 150)", (iid,))
+    r = client.get("/api/summary?project=1", headers={"Authorization": "Bearer " + "k" * 32}).get_json()
+    rows = {x["label"]: x["value"] for x in r["projects"][0]["rows"]}
+    assert rows["January '20 #010 (overdue)"] == "2.00 h · $300.00"
+    assert rows["January '20 #011 (due 01/15/2999)"] == "2.00 h · $300.00"
+    assert rows["Total owed"] == "$600.00"

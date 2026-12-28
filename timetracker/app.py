@@ -1,6 +1,7 @@
 """Flask web app: routes and page handlers."""
 import base64
 import csv
+import hmac
 import io
 import os
 import secrets
@@ -94,7 +95,7 @@ def create_app():
 
     @app.before_request
     def guard():
-        if request.endpoint in ("static", "login", "setup_password", "health"):
+        if request.endpoint in ("static", "login", "setup_password", "health", "api_summary"):  # api_summary checks its own key
             return None
         if not settings().get("password_hash"):
             return redirect(url_for("setup_password"))
@@ -360,9 +361,8 @@ def create_app():
                         "overdue": bool(i["due_date"] and i["due_date"] < today().isoformat()), "due": i["due_date"]})
         return out
 
-    @app.route("/")
-    def dashboard():
-        projects = project_list(open_only=True)
+    def _project_summary(projects):
+        """What each project card on the dashboard shows: unbilled time, expenses, unpaid invoices, projection."""
         summary = []
         for p in projects:
             by_month = {}
@@ -379,6 +379,12 @@ def create_app():
                                                for m in months],
                             "total": sum(m["secs"] for m in months), "expenses": exp,
                             "unpaid": _unpaid_invoices(p["id"]), "cur": _month_projection(p)})
+        return [s for s in summary if s["p"]["status"] == "open" or s["total"] or s["expenses"] or s["unpaid"]]
+
+    @app.route("/")
+    def dashboard():
+        projects = project_list(open_only=True)
+        summary = _project_summary(projects)
         view = request.args.get("view", "board")
         pid = request.args.get("project", type=int) or (projects[0]["id"] if projects else None)
         state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
@@ -388,7 +394,6 @@ def create_app():
         if view == "entries":
             sql, args = _entry_sql({"project_id": pid, "state": state})
             entries = q(sql, args)
-        summary = [s for s in summary if s["p"]["status"] == "open" or s["total"] or s["expenses"] or s["unpaid"]]
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
                                state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
@@ -397,6 +402,45 @@ def create_app():
                                                   LEFT JOIN clients c ON c.id = i.client_id
                                                   WHERE i.status IN ('created','sent') ORDER BY i.invoice_date"""),
                                inv_total=lambda i: invoicing.totals(i)["total"])
+
+    def _card_rows(s):
+        """One project card as simple label / value / path rows, for showing on another dashboard."""
+        p, cur = s["p"], s["cur"]
+        project = f"/projects/{p['id']}"
+        rows = [{"label": p["client_name"] or "No client", "value": f"{money(p['hourly_rate'])}/hr", "path": project},
+                {"label": "Unbilled hours", "value": fmt_hm(s["total"]), "path": project}]
+        for m in s["months"]:
+            rows.append({"label": m["label"], "value": f"{fmt_hm(m['secs'])} · {money(m['amount'])}",
+                         "path": f"/entries?period=month&month={m['ym']}&project_id={p['id']}&state=unbilled"})
+        if s["expenses"]:
+            rows.append({"label": "Unbilled expenses", "value": money(s["expenses"]), "path": project})
+        for u in s["unpaid"]:
+            state = "overdue" if u["overdue"] else f"due {short_date(u['due'])}" if u["due"] else "sent"
+            rows.append({"label": f"{u['label']} #{u['number']} ({state})",
+                         "value": f"{u['hrs']:.2f} h · {money(u['total'])}", "path": f"/invoices/{u['id']}"})
+        if len(s["unpaid"]) > 1:
+            rows.append({"label": "Total owed", "value": money(sum(u["total"] for u in s["unpaid"])), "path": project})
+        rows.append({"label": f"Projected {cur['label']} total", "value": f"{cur['hours']:.2f} h · {money(cur['amount'])}",
+                     "path": project})
+        if p["next_billing_date"] and p["billing_cycle"] != "adhoc":
+            rows.append({"label": "Next invoice", "value": long_date(p["next_billing_date"]), "path": project})
+        return rows
+
+    @app.route("/api/summary")
+    def api_summary():
+        """Read-only project cards for a home dashboard. Off unless TIMETRACKER_API_KEY is set (16+ characters)."""
+        key = os.environ.get("TIMETRACKER_API_KEY", "").strip()
+        if len(key) < 16:
+            return jsonify(error="The API is turned off."), 404
+        sent = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        if not hmac.compare_digest(sent.encode(), key.encode()):
+            return jsonify(error="Wrong or missing API key."), 401
+        pid = request.args.get("project", type=int)
+        cards = [{"id": s["p"]["id"], "name": s["p"]["name"], "rows": _card_rows(s)}
+                 for s in _project_summary([p for p in project_list(open_only=True) if pid in (None, p["id"])])]
+        if pid is not None and not cards:
+            return jsonify(error="No open project with that number."), 404
+        return jsonify(projects=cards)
 
     # -------------------------------------------------------------- settings
     @app.route("/settings", methods=["GET", "POST"])

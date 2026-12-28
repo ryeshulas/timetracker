@@ -116,6 +116,13 @@ payment notices ("Your payment from ... is on its way!") from your Gmail inbox o
 - **Check now** in Settings runs it immediately. IMAP must be enabled in Gmail. `IMAP_HOST` and `BILLPAY_FROM`
   can be overridden in `.env` for other providers.
 
+## Project cards on a home dashboard
+
+`GET /api/summary` returns the dashboard's project cards as JSON (read-only), for a dashboard such as Homepage.
+It is off until you set `TIMETRACKER_API_KEY` (16+ characters, e.g. from `openssl rand -hex 32`) in `.env` and run
+`docker compose up -d`. Send the key as `Authorization: Bearer <key>`. Add `?project=<number>` for one project; the
+number is in the project page's address (`/projects/3`).
+
 ## Files
 
 Projects (Files tab), tasks and invoices each have a Files section for uploads (up to 100 MB each).

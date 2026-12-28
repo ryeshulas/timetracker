@@ -16,6 +16,8 @@ services:
       # Set to 1 once the app is served over https (behind a reverse proxy such as Caddy,
       # Traefik, Nginx Proxy Manager or a Cloudflare tunnel). Leave 0 for plain http on your LAN.
       TIMETRACKER_HTTPS: "0"
+      # Read-only project summary for a home dashboard (see README). Off while empty.
+      TIMETRACKER_API_KEY: ${TIMETRACKER_API_KEY:-}
       # Invoice email through your Google Workspace mailbox. Put the values in a .env file
       # next to this file (see .env.example); they are read from there and never stored in the database.
       SMTP_USER: ${SMTP_USER:-}
