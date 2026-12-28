@@ -954,8 +954,11 @@ def test_api_summary(client, monkeypatch):
         card = anon.get("/api/summary?project=1", headers=auth).get_json()["projects"][0]
         assert card["name"] == "Website"
         rows = {r["label"]: r["value"] for r in card["rows"]}
-        assert rows["Acme LLC"] == "$150.00/hr" and rows["Unbilled hours"] == "2:30"
-        assert rows[util.today().strftime("%B '%y")] == "2:30 · $375.00"
+        month = util.today()
+        assert [r["label"] for r in card["rows"]][:3] == [
+            "Website", month.strftime("%b '%y"), month.strftime("Projected %b total")]
+        assert rows["Website"] == "Unbilled 2:30" and rows[month.strftime("%b '%y")] == "2:30 · $375.00"
+        assert not any("/hr" in v for v in rows.values())
         assert "Next invoice" in rows
         assert anon.post("/api/summary", headers=auth).status_code in (302, 405)  # read-only
         assert anon.get("/projects", headers=auth).status_code == 302  # the key opens nothing else
@@ -972,6 +975,6 @@ def test_api_summary_unpaid_invoices(client, monkeypatch):
             ex("INSERT INTO invoice_lines(invoice_id, kind, description, qty, unit_price) VALUES (?, 'time', 'Work', 2, 150)", (iid,))
     r = client.get("/api/summary?project=1", headers={"Authorization": "Bearer " + "k" * 32}).get_json()
     rows = {x["label"]: x["value"] for x in r["projects"][0]["rows"]}
-    assert rows["January '20 #010 (overdue)"] == "2.00 h · $300.00"
-    assert rows["January '20 #011 (due 01/15/2999)"] == "2.00 h · $300.00"
+    assert rows["Jan '20 #010 (overdue)"] == "2.00 h · $300.00"
+    assert rows["Jan '20 #011 (due 01/15/2999)"] == "2.00 h · $300.00"
     assert rows["Total owed"] == "$600.00"

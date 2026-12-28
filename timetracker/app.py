@@ -405,25 +405,32 @@ def create_app():
 
     def _card_rows(s):
         """One project card as simple label / value / path rows, for showing on another dashboard."""
+        def short(label):  # "December '26" -> "Dec '26"
+            month, _, rest = label.partition(" ")
+            return f"{month[:3]} {rest}".strip()
+
+        def month_row(m):
+            return {"label": short(m["label"]), "value": f"{fmt_hm(m['secs'])} · {money(m['amount'])}",
+                    "path": f"/entries?period=month&month={m['ym']}&project_id={p['id']}&state=unbilled"}
+
         p, cur = s["p"], s["cur"]
         project = f"/projects/{p['id']}"
-        rows = [{"label": p["client_name"] or "No client", "value": f"{money(p['hourly_rate'])}/hr", "path": project},
-                {"label": "Unbilled hours", "value": fmt_hm(s["total"]), "path": project}]
-        for m in s["months"]:
-            rows.append({"label": m["label"], "value": f"{fmt_hm(m['secs'])} · {money(m['amount'])}",
-                         "path": f"/entries?period=month&month={m['ym']}&project_id={p['id']}&state=unbilled"})
+        this_month = today().strftime("%Y-%m")
+        rows = [{"label": p["name"], "value": f"Unbilled {fmt_hm(s['total'])}", "path": project}]
+        rows += [month_row(m) for m in s["months"] if m["ym"] == this_month]
+        rows.append({"label": f"Projected {short(cur['label'])} total",
+                     "value": f"{cur['hours']:.2f} h · {money(cur['amount'])}", "path": project})
+        rows += [month_row(m) for m in s["months"] if m["ym"] != this_month]
         if s["expenses"]:
             rows.append({"label": "Unbilled expenses", "value": money(s["expenses"]), "path": project})
         for u in s["unpaid"]:
             state = "overdue" if u["overdue"] else f"due {short_date(u['due'])}" if u["due"] else "sent"
-            rows.append({"label": f"{u['label']} #{u['number']} ({state})",
+            rows.append({"label": f"{short(u['label'])} #{u['number']} ({state})",
                          "value": f"{u['hrs']:.2f} h · {money(u['total'])}", "path": f"/invoices/{u['id']}"})
         if len(s["unpaid"]) > 1:
             rows.append({"label": "Total owed", "value": money(sum(u["total"] for u in s["unpaid"])), "path": project})
-        rows.append({"label": f"Projected {cur['label']} total", "value": f"{cur['hours']:.2f} h · {money(cur['amount'])}",
-                     "path": project})
         if p["next_billing_date"] and p["billing_cycle"] != "adhoc":
-            rows.append({"label": "Next invoice", "value": long_date(p["next_billing_date"]), "path": project})
+            rows.append({"label": "Next invoice", "value": short(long_date(p["next_billing_date"])), "path": project})
         return rows
 
     @app.route("/api/summary")
