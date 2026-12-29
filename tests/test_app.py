@@ -101,13 +101,13 @@ def test_new_entry_from_time_entries_page(client):
     make_project(client)
     client.post("/projects/new", data={"name": "Old job", "client_id": "1", "hourly_rate": "100", "status": "closed"})
     client.post("/projects/2/tasks", data={"name": "Wrap up"})
-    assert b'data-popup href="/entries/new?back=' in client.get("/entries").data
+    assert b'data-popup="time-entry" href="/entries/new?back=' in client.get("/entries").data
     assert b'href="/entries/new?project_id=1&amp;back=' in client.get("/entries?project_id=1").data
     page = client.get("/entries/new").data
     assert b"New Price Matrix" in page and b"Weekly Meetings" in page and b"Wrap up" not in page
     assert b"Wrap up" in client.get("/entries/new?project_id=2").data
 
-    assert b'data-popup href="/entries/new?project_id=1&amp;back=/%3Fproject%3D1%26view%3Dentries"' in client.get("/?project=1&view=entries").data
+    assert b'data-popup="time-entry" href="/entries/new?project_id=1&amp;back=/%3Fproject%3D1%26view%3Dentries"' in client.get("/?project=1&view=entries").data
     assert b"/entries/new" not in client.get("/?project=1&view=board").data
 
     listing = "/entries?period=month&month=2026-11"
@@ -119,13 +119,19 @@ def test_new_entry_from_time_entries_page(client):
     assert b"Time entry added." in page and b"1:30" in page
     assert b'<option value="2" selected>' in client.get("/entries/new").data  # last task used is preselected
 
+    # in its own window: no menu, and saving closes the window instead of loading the list in it
+    page = client.get("/entries/new?popup=1").data
+    assert b'<header class="top">' not in page and b'name="popup" value="1"' in page
+    assert b'<header class="top">' in client.get("/entries/new").data
+    r = client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-04", "total": "0:15", "popup": "1"})
+    assert r.status_code == 200 and b"window.close()" in r.data
     client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-06"})  # no time yet: saved as 0:00
     client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-07", "total": "2:00", "imported_state": "paid"})
     with client.app.app_context():
         from timetracker.db import q
         rows = [tuple(r) for r in q("""SELECT task_id, entry_date, start_time, end_time, seconds, notes, imported_state
                                        FROM time_entries ORDER BY entry_date""")]
-    assert rows == [(2, "2026-11-05", "09:00", "10:30", 5400, "Kickoff", None), (1, "2026-11-06", None, None, 0, None, None),
+    assert rows == [(1, "2026-11-04", None, None, 900, None, None), (2, "2026-11-05", "09:00", "10:30", 5400, "Kickoff", None), (1, "2026-11-06", None, None, 0, None, None),
                     (1, "2026-11-07", None, None, 7200, None, "paid")]
 
 

@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#104862"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Time Tracker">
 <link rel="stylesheet" href="{{ asset('app.css') }}"></head>
-<body>
-{% if session.auth %}
+<body{% if popup %} class="popwin"{% endif %}>
+{% if session.auth and not popup %}
 <header class="top">
   <a class="brand" href="/">⏱ Time Tracker</a>
   {% set ep = request.endpoint or '' %}

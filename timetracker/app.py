@@ -1077,6 +1077,8 @@ def create_app():
            (tid, form("entry_date", today().isoformat()), form("start_time"), form("end_time"), secs, form("notes"),
             st if st in ("billed", "paid") else None))
         flash("Time entry added.", "ok")
+        if request.form.get("popup"):  # added from its own window: refresh the list behind it and close
+            return render_template("entry_saved.html")
         return back(url_for("task_view", tid=tid))
 
     def _entry_new_form(project_id):
@@ -1090,6 +1092,7 @@ def create_app():
         listed = [t for p, tasks in groups for t in tasks if t["last_date"] and project_id in (None, p["id"])]
         task_id = max(listed, key=lambda t: t["last_date"])["id"] if listed else None
         return render_template("entry_new.html", groups=[g for g in groups if g[1]], task_id=task_id,
+                               popup=request.args.get("popup") == "1",
                                today=today().isoformat(), backurl=request.values.get("back") or url_for("entries"))
 
     def _entry_seconds(current=0):

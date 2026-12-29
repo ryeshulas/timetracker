@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Time entry added</title><link rel="stylesheet" href="{{ asset('app.css') }}"></head>
+<body class="popwin"><main><p>Time entry added. You can close this window.</p></main>
+<script>
+// show the new entry in the list this window was opened from, then close
+try { if(window.opener && window.opener.document.querySelector('a[data-popup]')) window.opener.location.reload(); } catch(_) {}
+window.close();
+</script></body></html>
