@@ -1069,30 +1069,69 @@ def create_app():
         if request.method == "GET":
             return _entry_new_form(request.args.get("project_id", type=int))
         tid = num("task_id", cast=int)
-        get_or_404("SELECT id FROM tasks WHERE id = ?", tid)
-        secs = _entry_seconds()
+        task = get_or_404("SELECT id, project_id FROM tasks WHERE id = ?", tid)
+        end = form("end_time")
+        if request.form.get("all_times"):  # the New time entry form; the task page's quick add has no such rule
+            try:
+                end, secs = _all_times(form("start_time"), end, form("total"))
+            except ValueError as err:
+                flash(str(err), "err")
+                return _entry_new_form(task["project_id"], request.form)
+        else:
+            secs = _entry_seconds()
         st = form("imported_state")
         ex("""INSERT INTO time_entries(task_id, entry_date, start_time, end_time, seconds, notes, imported_state)
               VALUES (?,?,?,?,?,?,?)""",
-           (tid, form("entry_date", today().isoformat()), form("start_time"), form("end_time"), secs, form("notes"),
+           (tid, form("entry_date", today().isoformat()), form("start_time"), end, secs, form("notes"),
             st if st in ("billed", "paid") else None))
         flash("Time entry added.", "ok")
         if request.form.get("popup"):  # added from its own window: refresh the list behind it and close
             return render_template("entry_saved.html")
         return back(url_for("task_view", tid=tid))
 
-    def _entry_new_form(project_id):
+    def _all_times(start, end, total):
+        """Start plus an end or a total -> (end, seconds), with the missing one worked out. ValueError says what's wrong."""
+        def minutes(text):
+            t = datetime.strptime(text[:5], "%H:%M")
+            return t.hour * 60 + t.minute
+
+        if not start:
+            raise ValueError("Enter a start time.")
+        if not end and not total:
+            raise ValueError("Enter an end time or a total time.")
+        try:
+            first, last = minutes(start), minutes(end) if end else None
+        except ValueError:
+            raise ValueError("Couldn't read the start or end time.") from None
+        span = (last - first) % 1440 if end else None  # an end before the start is the next day
+        if total:
+            try:
+                mins = int(parse_hm(total) / 60 + 0.5)  # half a minute rounds up, as in app.js
+            except ValueError:
+                raise ValueError("Couldn't read the total time; use h:mm like 1:30.") from None
+            if span is not None and span != mins:
+                raise ValueError("The total time doesn't match the start and end times.")
+            span = mins
+        if not 0 < span < 1440:
+            raise ValueError("The total time must be more than 0:00 and less than 24 hours.")
+        last = (first + span) % 1440
+        return f"{last // 60:02d}:{last % 60:02d}", span * 60
+
+    def _entry_new_form(project_id, values=None):
         """Form to add time by hand. Lists tasks of open projects, plus project_id even if it's closed or a test."""
         projects = project_list(open_only=True)
         if project_id and project_id not in [p["id"] for p in projects]:
             projects = q("""SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id = p.client_id
                             WHERE p.id = ?""", (project_id,)) + projects
         groups = [(p, task_rows(p["id"])) for p in projects]
+        values = values or {}
         # start on the task worked on most recently
         listed = [t for p, tasks in groups for t in tasks if t["last_date"] and project_id in (None, p["id"])]
         task_id = max(listed, key=lambda t: t["last_date"])["id"] if listed else None
-        return render_template("entry_new.html", groups=[g for g in groups if g[1]], task_id=task_id,
-                               popup=request.args.get("popup") == "1",
+        if values.get("task_id"):
+            task_id = int(values["task_id"])
+        return render_template("entry_new.html", groups=[g for g in groups if g[1]], task_id=task_id, v=values,
+                               popup=request.values.get("popup") == "1",
                                today=today().isoformat(), backurl=request.values.get("back") or url_for("entries"))
 
     def _entry_seconds(current=0):

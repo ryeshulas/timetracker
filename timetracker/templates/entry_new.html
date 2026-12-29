@@ -2,21 +2,21 @@
 {% if not popup %}<div class="muted"><a href="/entries">Time entries</a> ›</div>{% endif %}
 <h1>New time entry</h1>
 {% if groups %}
-<form method="post" action="/entries/new" class="card" style="max-width:720px">
-  <input type="hidden" name="back" value="{{ backurl }}">{% if popup %}<input type="hidden" name="popup" value="1">{% endif %}
+<form method="post" action="/entries/new" class="card" data-all-times style="max-width:720px">
+  <input type="hidden" name="all_times" value="1"><input type="hidden" name="back" value="{{ backurl }}">{% if popup %}<input type="hidden" name="popup" value="1">{% endif %}
   <div class="grid">
     <div><label>Task</label><select name="task_id" required><option value="">Choose a task</option>
       {% for p, tasks in groups %}<optgroup label="{{ p.client_name ~ ' › ' if p.client_name }}{{ p.name }}">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id==task_id }}>{{ k.name }}{% if k.status=='completed' %} (completed){% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select></div>
-    <div><label>Date</label><input type="date" name="entry_date" value="{{ today }}" required></div>
-    <div><label>Start time</label><input type="time" name="start_time"></div>
-    <div><label>End time</label><input type="time" name="end_time"></div>
-    <div><label>or Total time (h:mm)</label><input name="total" placeholder="1:30"><div class="muted" style="font-size:12px">Leave blank to work it out from start and end.</div></div>
+    <div><label>Date</label><input type="date" name="entry_date" value="{{ v.entry_date or today }}" required></div>
+    <div><label>Start time</label><input type="time" name="start_time" value="{{ v.start_time or '' }}" required></div>
+    <div><label>End time</label><input type="time" name="end_time" value="{{ v.end_time or '' }}"></div>
+    <div><label>Total time (h:mm)</label><input name="total" value="{{ v.total or '' }}" autocomplete="off" placeholder="1:30"><div class="muted" style="font-size:12px">Enter an end time or a total. The other fills in.</div></div>
   </div>
-  <label style="margin-top:8px">Notes</label><input name="notes">
+  <label style="margin-top:8px">Notes</label><input name="notes" value="{{ v.notes or '' }}">
   <div style="margin-top:8px;max-width:360px"><label>Billed outside this app?</label>
     <select name="imported_state"><option value="">No, bill it here</option>
-    <option value="billed">Billed elsewhere, not paid yet</option>
-    <option value="paid">Billed and paid elsewhere</option></select></div>
+    <option value="billed" {{ 'selected' if v.imported_state=='billed' }}>Billed elsewhere, not paid yet</option>
+    <option value="paid" {{ 'selected' if v.imported_state=='paid' }}>Billed and paid elsewhere</option></select></div>
   <p><button class="primary">Add time entry</button> <a href="{{ backurl }}"{% if popup %} data-close-window{% endif %}>Cancel</a></p>
 </form>
 {% else %}<div class="card"><p>Time is recorded on a task, and there are no tasks in your open projects yet. <a href="/projects"{% if popup %} target="_blank"{% endif %}>Open a project</a> and add one first.</p><p><a href="{{ backurl }}"{% if popup %} data-close-window{% endif %}>Close</a></p></div>{% endif %}

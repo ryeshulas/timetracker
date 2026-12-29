@@ -268,3 +268,32 @@ document.addEventListener('click', e => {
   const win = window.open(a.href + '&popup=1', a.dataset.popup, `popup,width=${w},height=${h},left=${left},top=${top}`);
   if(win){ e.preventDefault(); win.focus(); }  // if the browser blocks it, the link opens the page instead
 });
+// New time entry: enter an end time or a total and the other one is worked out from the start time
+document.querySelectorAll('form[data-all-times]').forEach(f => {
+  const start = f.elements.start_time, end = f.elements.end_time, total = f.elements.total;
+  const mins = v => { const [h, m] = v.split(':').map(Number); return h * 60 + m; };
+  const pad = n => String(n).padStart(2, '0');
+  const parse = v => {  // same formats the app reads: 1:30, 1.5, 2h, 90m; null if it can't be read
+    v = v.trim().toLowerCase(); let m;
+    if((m = v.match(/^(\d*):(\d*)$/))) return Number(m[1]) * 60 + Number(m[2]);
+    if((m = v.match(/^(\d+\.?\d*|\.\d+)(h|m)?$/))) return Math.round(Number(m[1]) * (m[2] === 'm' ? 1 : 60));
+    return null;
+  };
+  let typed = !end.value && total.value ? total : end;  // the one entered by hand; the other follows it
+  const sync = () => {
+    const t = total.value.trim() ? parse(total.value) : null;
+    if(typed === end){
+      if(start.value && end.value){ const d = (mins(end.value) - mins(start.value) + 1440) % 1440; total.value = Math.floor(d / 60) + ':' + pad(d % 60); }
+      else total.value = '';
+    } else if(start.value && t > 0 && t < 1440){ const e = (mins(start.value) + t) % 1440; end.value = pad(Math.floor(e / 60)) + ':' + pad(e % 60); }
+    else end.value = '';
+    const now = total.value.trim() ? parse(total.value) : 0;
+    total.setCustomValidity(!start.value ? '' : !total.value.trim() ? 'Enter an end time or a total time.'
+      : now === null ? 'Use h:mm, like 1:30.' : now <= 0 || now >= 1440 ? 'The total must be more than 0:00 and less than 24 hours.' : '');
+  };
+  f.addEventListener('input', e => {
+    if(e.target === end || e.target === total) typed = e.target;
+    if(e.target === start || e.target === end || e.target === total) sync();
+  });
+  sync();
+});
