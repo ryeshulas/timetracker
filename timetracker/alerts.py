@@ -21,9 +21,10 @@ from datetime import datetime, timedelta
 
 from . import invoicing
 from .db import ex, q
-from .util import long_date, parse_date, today
+from .util import long_date, money, parse_date, today
 
 API_URL = "https://api.pushover.net/1/messages.json"
+VALIDATE_URL = "https://api.pushover.net/1/users/validate.json"
 MAX_MESSAGE = 1024  # Pushover's limits
 MAX_TITLE = 250
 REMIND_DAYS = 2     # how long before a monthly invoice the reminder goes out
@@ -52,18 +53,23 @@ def configured():
 
 
 def send(title, message):
-    """Send one alert now. Raises AlertError on failure."""
+    """Send one alert now. Raises AlertError unless Pushover accepted it."""
+    _post(API_URL, {"title": title[:MAX_TITLE], "message": message[:MAX_MESSAGE]})
+
+
+def _post(url, fields):
+    """One request to Pushover, with the keys added. Returns its answer; raises AlertError if it wasn't accepted."""
     c = config()
     if not configured():
         raise AlertError("Phone alerts aren't set up. Add PUSHOVER_USER_KEY and PUSHOVER_API_TOKEN to the .env file "
                          "and run docker compose up -d.", math.inf)
-    data = urllib.parse.urlencode({"token": c["token"], "user": c["user"], "title": title[:MAX_TITLE],
-                                   "message": message[:MAX_MESSAGE]}).encode()
+    data = urllib.parse.urlencode({"token": c["token"], "user": c["user"], **fields}).encode()
     try:
-        with urllib.request.urlopen(urllib.request.Request(API_URL, data=data), timeout=15) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=15) as r:
             body = json.load(r)
         if body.get("status") != 1:
             raise AlertError("Pushover didn't accept the alert.", math.inf)
+        return body
     except urllib.error.HTTPError as e:
         if e.code == 429:
             raise AlertError("Pushover's monthly message limit has been reached.", 6 * 3600) from e
@@ -84,10 +90,18 @@ def _set_error(text):
 
 
 def send_test():
-    """The Settings button. A test that works also lets waiting alerts go out again."""
+    """The Settings button. A test that works also lets waiting alerts go out again.
+
+    Returns the names of the devices on the Pushover account, or None if Pushover didn't say. Pushover accepting
+    a message doesn't mean a phone got it, so the names help find out where it went.
+    """
     send("Time tracker test", "This is a test from your time tracker. Invoice alerts will arrive like this one.")
     _pause["until"] = 0.0
     _set_error("")
+    try:
+        return _post(VALIDATE_URL, {}).get("devices")
+    except AlertError:
+        return None
 
 
 def add(key, title, message):
@@ -131,7 +145,8 @@ def _count(entries):
 
 
 def check_invoices():
-    """Save alerts for monthly invoices coming up and for automatic invoices that are stuck. Not for test projects."""
+    """Save alerts for monthly invoices coming up, and for automatic invoices that are ready or stuck.
+    Not for test projects."""
     ex("DELETE FROM alerts WHERE sent_at IS NULL AND created_at < ?",
        ((datetime.now() - timedelta(days=KEEP_DAYS)).isoformat(timespec="seconds"),))
     t = today()
@@ -150,6 +165,13 @@ def check_invoices():
         else:
             text += "No time entries would stop it right now."
         add(f"upcoming:{p['id']}:{p['next_billing_date']}", f"Invoice for {p['name']} on {day}", text)
+    for i in invoicing.awaiting_review():
+        if i["auto_generated"] and not i["is_test"]:
+            # project and date rather than the id, which can be used again after an invoice is deleted
+            add(f"ready:{i['project_id']}:{i['invoice_date']}", f"Invoice {i['number']} is ready to review",
+                f"The automatic invoice for {i['project_name']}{' (' + i['client_name'] + ')' if i['client_name'] else ''} "
+                f"has been created: {money(invoicing.totals(i['id'])['total'])}, due {long_date(i['due_date'])}. "
+                "It won't go to the client until you open it in Time Tracker and send it.")
     for p in invoicing.on_hold(include_test=False):
         cutoff = parse_date(p["next_billing_date"]).replace(day=1)
         bad = invoicing.incomplete_entries(project_id=p["id"], before=cutoff)
