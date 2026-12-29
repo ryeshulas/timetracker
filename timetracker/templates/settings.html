@@ -56,12 +56,12 @@ SMTP_FROM_NAME=Your Name</pre></li>
 {% if alerts_ok %}
 {% if s.pushover_last_error %}<div class="flash err">Last alert failed: {{ s.pushover_last_error }}</div>{% endif %}
 <form method="post" action="/settings/test-alert"><button>Send test alert</button></form>
-{% if alert_test %}<div class="flash {{ 'ok' if alert_test.ok else 'err' }}" style="margin-top:10px;overflow-wrap:anywhere" role="status">{% for line in alert_test.lines %}<div>{{ line }}</div>{% endfor %}</div>{% endif %}
+{% if alert_test %}<div class="flash {{ 'ok' if alert_test.ok else 'err' }}" style="margin-top:10px;overflow-wrap:anywhere" role="status"><div><b>Last test: {{ alert_test.at }}</b></div>{% for line in alert_test.lines %}<div>{{ line }}</div>{% endfor %}</div>{% endif %}
 {% if alerts_sent %}<table style="margin-top:10px"><thead><tr><th>Sent</th><th>Alert</th></tr></thead><tbody>
 {% for a in alerts_sent %}<tr><td>{{ a.sent_at|shortdate }} {{ a.sent_at[11:16] }}</td><td>{{ a.title }}</td></tr>{% endfor %}</tbody></table>{% endif %}
 {% else %}
 <p><b>Not set up yet.</b></p>
-{% if alert_test %}<div class="flash err">{{ alert_test.lines[0] }}</div>{% endif %}
+{% if alert_test and not alert_test.ok %}<div class="flash err"><div><b>Last test: {{ alert_test.at }}</b></div>{{ alert_test.lines[0] }}</div>{% endif %}
 <ol>
   <li>Sign in at <a href="https://pushover.net" target="_blank" rel="noopener">pushover.net</a> and copy <b>Your User Key</b>.</li>
   <li>At <a href="https://pushover.net/apps/build" target="_blank" rel="noopener">pushover.net/apps/build</a>, create an application named Time Tracker and copy its <b>API Token/Key</b>.</li>

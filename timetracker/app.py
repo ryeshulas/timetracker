@@ -3,6 +3,7 @@ import base64
 import csv
 import hmac
 import io
+import json
 import os
 import secrets
 import threading
@@ -511,7 +512,7 @@ def create_app():
                                notices=billpay.recent(), bk_folders=backups.candidates(), bk_folder=str(backups.folder()),
                                bk=backups.status(), bk_files=backups.existing()[:10], nas_root=str(backups.NAS_ROOT),
                                nas_ok=backups.NAS_ROOT.is_dir(), alerts_ok=alerts.configured(),
-                               alert_test=session.pop("alert_test", None),
+                               alert_test=json.loads(settings().get("pushover_last_test") or "null"),
                                alerts_sent=q("SELECT * FROM alerts WHERE sent_at IS NOT NULL ORDER BY id DESC LIMIT 5"))
 
     @app.route("/settings/test-alert", methods=["POST"])
@@ -521,7 +522,10 @@ def create_app():
                                             "what Pushover answered.", *alerts.send_test()]}
         except alerts.AlertError as e:
             result = {"ok": False, "lines": [f"Test alert failed: {e}"]}
-        session["alert_test"] = result  # shown once, next to the button
+        now = datetime.now()
+        result["at"] = f"{long_date(now.date())} at {now.strftime('%I:%M %p').lstrip('0')}"
+        # kept, so Settings shows when the last test was run
+        ex("INSERT OR REPLACE INTO settings(key, value) VALUES ('pushover_last_test', ?)", (json.dumps(result),))
         return redirect(url_for("settings_page") + "#alerts")
 
     @app.route("/settings/test-email", methods=["POST"])
