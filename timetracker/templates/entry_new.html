@@ -1,9 +1,9 @@
-{% extends "base.html" %}{% block body %}
-<div class="muted"><a href="/entries">Time entries</a> ›</div>
+{% extends "base.html" %}{% block title %}New time entry{% endblock %}{% block body %}
+{% if not popup %}<div class="muted"><a href="/entries">Time entries</a> ›</div>{% endif %}
 <h1>New time entry</h1>
 {% if groups %}
 <form method="post" action="/entries/new" class="card" style="max-width:720px">
-  <input type="hidden" name="back" value="{{ backurl }}">
+  <input type="hidden" name="back" value="{{ backurl }}">{% if popup %}<input type="hidden" name="popup" value="1">{% endif %}
   <div class="grid">
     <div><label>Task</label><select name="task_id" required><option value="">Choose a task</option>
       {% for p, tasks in groups %}<optgroup label="{{ p.client_name ~ ' › ' if p.client_name }}{{ p.name }}">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id==task_id }}>{{ k.name }}{% if k.status=='completed' %} (completed){% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select></div>
@@ -17,7 +17,7 @@
     <select name="imported_state"><option value="">No, bill it here</option>
     <option value="billed">Billed elsewhere, not paid yet</option>
     <option value="paid">Billed and paid elsewhere</option></select></div>
-  <p><button class="primary">Add time entry</button> <a href="{{ backurl }}" data-popup-close>Cancel</a></p>
+  <p><button class="primary">Add time entry</button> <a href="{{ backurl }}"{% if popup %} data-close-window{% endif %}>Cancel</a></p>
 </form>
-{% else %}<div class="card"><p>Time is recorded on a task, and there are no tasks in your open projects yet. <a href="/projects">Open a project</a> and add one first.</p><p><a href="{{ backurl }}" data-popup-close>Close</a></p></div>{% endif %}
+{% else %}<div class="card"><p>Time is recorded on a task, and there are no tasks in your open projects yet. <a href="/projects"{% if popup %} target="_blank"{% endif %}>Open a project</a> and add one first.</p><p><a href="{{ backurl }}"{% if popup %} data-close-window{% endif %}>Close</a></p></div>{% endif %}
 {% endblock %}

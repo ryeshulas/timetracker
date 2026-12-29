@@ -257,24 +257,14 @@ document.querySelectorAll('details.projection').forEach(d => {
   try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid + '-' + d.dataset.reset); if(saved){ d.querySelector('.proj-extra').value = saved; } } catch(_) {}
   projCalc(d);
 });
-// Links marked data-popup open their page's heading and form in a popup over the current page
-document.addEventListener('click', async e => {
+// Links marked data-popup open in their own small window that can be moved around, so this page stays in view.
+// Phones and tablets have no movable windows, so there the link opens as a normal page.
+document.addEventListener('click', e => {
+  if(e.target.closest('[data-close-window]')){ e.preventDefault(); window.close(); return; }
   const a = e.target.closest('a[data-popup]');
-  if(!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button || !window.HTMLDialogElement) return;
-  e.preventDefault();
-  if(a.dataset.loading) return;
-  a.dataset.loading = '1';
-  try {
-    const r = await fetch(a.href);
-    const page = new DOMParser().parseFromString(await r.text(), 'text/html');
-    const title = page.querySelector('h1'), body = title && title.parentNode.querySelector('h1 ~ .card');
-    if(!r.ok || r.redirected || !body) throw new Error('no form');  // e.g. logged out: open the page itself
-    const d = document.createElement('dialog'); d.className = 'popup';
-    title.id = 'popup-title'; d.setAttribute('aria-labelledby', title.id);
-    d.append(title, body);
-    d.addEventListener('close', () => d.remove());
-    d.addEventListener('click', ev => { if(ev.target.closest('[data-popup-close]')){ ev.preventDefault(); d.close(); } });
-    document.body.appendChild(d); d.showModal();
-  } catch(_) { window.location.href = a.href; }
-  finally { delete a.dataset.loading; }
+  if(!a || e.ctrlKey || e.metaKey || e.shiftKey || window.matchMedia('(pointer: coarse)').matches) return;
+  const w = 500, h = 560;
+  const left = Math.max(0, Math.round(window.screenX + window.outerWidth - w - 40)), top = Math.max(0, Math.round(window.screenY + 120));
+  const win = window.open(a.href + '&popup=1', a.dataset.popup, `popup,width=${w},height=${h},left=${left},top=${top}`);
+  if(win){ e.preventDefault(); win.focus(); }  // if the browser blocks it, the link opens the page instead
 });
