@@ -5,6 +5,7 @@ import hmac
 import io
 import os
 import secrets
+import threading
 import time
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -110,19 +111,27 @@ def create_app():
         return None
 
     last_run = {"t": 0.0}
+    auto_lock = threading.Lock()
+
+    def make_auto_invoices():
+        """Create the automatic invoices that are due; they wait for review and are never sent from here.
+        The background loop and page views both call this; the lock keeps them from making one twice."""
+        with auto_lock:
+            try:
+                return invoicing.run_auto_invoices()
+            except Exception as e:
+                get_db().rollback()  # drop the half-made invoice before saving the alert
+                alerts.add(f"auto-failed:{today()}", "Automatic invoice failed",
+                           f"An automatic invoice couldn't be created: {e or type(e).__name__}")
+                raise
+    app.make_auto_invoices = make_auto_invoices
 
     def _auto_invoice_tick():
         if time.time() - last_run["t"] < 300:
             return
         last_run["t"] = time.time()
         recurrence.run()
-        try:
-            made = invoicing.run_auto_invoices()
-        except Exception as e:
-            get_db().rollback()  # drop the half-made invoice before saving the alert
-            alerts.add(f"auto-failed:{today()}", "Automatic invoice failed",
-                       f"An automatic invoice couldn't be created: {e or type(e).__name__}")
-            raise
+        made = make_auto_invoices()
         if made:
             flash(f"{len(made)} invoice(s) were created automatically and are waiting for your review.", "ok")
         _billpay_tick()
@@ -137,8 +146,6 @@ def create_app():
         last = s.get("billpay_last_check") or ""
         if last and last > (datetime.now() - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M"):
             return
-        import threading
-
         def work():
             try:
                 with app.app_context():
@@ -190,10 +197,9 @@ def create_app():
         return back(url_for("dashboard"))
 
     def start_background():
-        """Background jobs that must run even when nobody has the app open (nightly backup, phone alerts).
+        """Background jobs that must run even when nobody has the app open (nightly backup, automatic
+        invoices, phone alerts).
         Called once by wsgi.py / run.py, not by tests."""
-        import threading
-
         def loop():
             while True:
                 try:
@@ -207,9 +213,14 @@ def create_app():
                     app.logger.warning("Backup failed: %s", e)
                 try:
                     with app.app_context():
-                        if alerts.configured():
-                            if 8 <= datetime.now().hour < 18:  # don't buzz the phone at midnight on a billing date
-                                alerts.check_invoices()
+                        make_auto_invoices()
+                except Exception as e:  # noqa: BLE001 - saved as an alert; the next round tries again
+                    app.logger.warning("Automatic invoices failed: %s", e)
+                try:
+                    with app.app_context():
+                        # invoices are made just after midnight; don't buzz the phone until morning
+                        if alerts.configured() and 8 <= datetime.now().hour < 18:
+                            alerts.check_invoices()
                             alerts.flush()
                 except Exception as e:  # noqa: BLE001 - the next round tries again
                     app.logger.warning("Phone alerts failed: %s", e)
@@ -505,8 +516,11 @@ def create_app():
     @app.route("/settings/test-alert", methods=["POST"])
     def settings_test_alert():
         try:
-            alerts.send_test()
-            flash("Test alert sent. It should be on your phone in a few seconds.", "ok")
+            devices = alerts.send_test()
+            flash("Pushover accepted the test alert. " + (
+                f"Devices on your Pushover account: {', '.join(devices)}. If it doesn't arrive, check the Pushover app "
+                "on that device." if devices else "If it doesn't arrive, check that your phone is listed under "
+                "Your Devices at pushover.net."), "ok")
         except alerts.AlertError as e:
             flash(f"Test alert failed: {e}", "err")
         return redirect(url_for("settings_page") + "#alerts")

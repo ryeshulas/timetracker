@@ -56,9 +56,9 @@ The database is kept in `./data`, so updates don't touch your records.
   flat fee per cycle adds a fixed line (for retainers).
 - **Billing date**: set on the project, or left blank to use the client's invoice day.
 - **Automatic invoices** cover unbilled work from before the billing date's month
-  (an invoice on December 4 covers November and anything older still unbilled). They are
-  created with status *Created* and listed on the dashboard for review; mark them *Sent*
-  when you send them.
+  (an invoice on December 4 covers November and anything older still unbilled). The
+  app creates them by itself on the billing date, with status *Created*, and lists them on the
+  dashboard for review. They only go to the client when you send them.
 - **Lines**: one line per task, hours summed for the period. Tasks with the same name are
   merged into one line. Each task's hours are rounded up to the nearest 15 minutes
   (change in Settings; time entries always keep exact minutes).
@@ -121,6 +121,7 @@ You get one alert for each of these:
 
 - 2 days before a monthly invoice is due to be created (Monthly and Hourly projects), listing any time entries that
   would stop it.
+- An automatic invoice is ready for you to review and send.
 - An automatic invoice on hold because time entries are missing details, or one that failed with an error.
 - An automatic payment reminder that couldn't be emailed, or has no address to go to.
 

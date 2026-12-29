@@ -1174,6 +1174,7 @@ def pushover(monkeypatch):
     srv.got = []
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(alerts, "API_URL", f"http://127.0.0.1:{srv.server_port}/1/messages.json")
+    monkeypatch.setattr(alerts, "VALIDATE_URL", f"http://127.0.0.1:{srv.server_port}/1/users/validate.json")
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setenv("PUSHOVER_USER_KEY", "userkey")
     monkeypatch.setenv("PUSHOVER_API_TOKEN", "apptoken")
@@ -1290,7 +1291,7 @@ def test_failed_alert_is_kept_and_refused_keys_are_not_retried(client, monkeypat
     for url in ("/", "/settings"):
         assert "application token is invalid" in client.get(url).data.decode()
     pushover.reply = (200, {"status": 1})
-    assert "Test alert sent" in client.post("/settings/test-alert", follow_redirects=True).data.decode()
+    assert "Pushover accepted the test alert" in client.post("/settings/test-alert", follow_redirects=True).data.decode()
     assert _alert_run(client, monkeypatch, day) == 1
     assert "application token is invalid" not in client.get("/").data.decode()
     assert "Invoice for Website on December 4, 2026" in client.get("/settings").data.decode()
@@ -1304,3 +1305,52 @@ def test_alerts_are_off_without_keys(client, monkeypatch, pushover):
     monkeypatch.setenv("PUSHOVER_API_TOKEN", "apptoken")
     assert _alert_run(client, monkeypatch, date(2026, 12, 6)) == 0  # nothing old goes out once it's turned on
     assert pushover.got == []
+
+
+def test_test_alert_names_the_devices(client, pushover):
+    pushover.reply = (200, {"status": 1, "devices": ["rons-phone"]})
+    page = client.post("/settings/test-alert", follow_redirects=True).data.decode()
+    assert "Pushover accepted the test alert" in page and "rons-phone" in page
+
+
+def test_alert_when_automatic_invoice_is_ready(client, monkeypatch, pushover):
+    make_project(client, next_billing_date="2026-12-04", fixed_fee="100")
+    client.post("/projects/new", data={"name": "Practice", "client_id": "1", "billing_cycle": "monthly", "is_test": "1",
+                                       "status": "open", "next_billing_date": "2026-12-04", "fixed_fee": "50"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-20", "start_time": "09:00", "end_time": "11:00"})
+    monkeypatch.setattr(invoicing, "today", lambda: date(2026, 12, 4))
+    with client.app.app_context():
+        from timetracker.db import q
+        assert len(client.app.make_auto_invoices()) == 2
+        assert client.app.make_auto_invoices() == []
+        assert [r["status"] for r in q("SELECT status FROM invoices")] == ["created", "created"]
+        assert q("SELECT COUNT(*) FROM email_log", one=True)[0] == 0
+    assert _alert_run(client, monkeypatch, date(2026, 12, 4)) == 1  # not for the test project
+    a = pushover.got[0]
+    assert a["title"] == "Invoice 010 is ready to review"
+    assert "Website (Acme LLC) has been created: $400.00, due December 18, 2026" in a["message"]
+    assert _alert_run(client, monkeypatch, date(2026, 12, 5)) == 0
+
+
+def test_background_and_page_view_dont_make_the_same_invoice_twice(client, monkeypatch):
+    import threading
+    import time as t
+    make_project(client, next_billing_date="2026-12-04", fixed_fee="100")
+    monkeypatch.setattr(invoicing, "today", lambda: date(2026, 12, 4))
+    real = invoicing.create_invoice
+
+    def slow(*a, **k):
+        t.sleep(0.2)
+        return real(*a, **k)
+    monkeypatch.setattr(invoicing, "create_invoice", slow)
+    made = []
+
+    def work():
+        with client.app.app_context():
+            made.extend(client.app.make_auto_invoices())
+    threads = [threading.Thread(target=work) for _ in range(3)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert len(made) == 1

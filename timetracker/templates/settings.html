@@ -52,7 +52,7 @@ SMTP_FROM_NAME=Your Name</pre></li>
 {% endif %}
 </div>
 <div class="card" id="alerts"><h2 style="margin-top:0">Phone alerts</h2>
-<p>The app can send alerts to your phone through <a href="https://pushover.net" target="_blank" rel="noopener">Pushover</a>: 2 days before a monthly invoice is created (with any time entries that would stop it), when an automatic invoice is on hold or fails, and when an automatic payment reminder can't be sent. Never for test projects.</p>
+<p>The app can send alerts to your phone through <a href="https://pushover.net" target="_blank" rel="noopener">Pushover</a>: 2 days before a monthly invoice is created (with any time entries that would stop it), when an automatic invoice is ready for you to review and send, or is on hold or fails, and when an automatic payment reminder can't be sent. Never for test projects.</p>
 {% if alerts_ok %}
 {% if s.pushover_last_error %}<div class="flash err">Last alert failed: {{ s.pushover_last_error }}</div>{% endif %}
 <form method="post" action="/settings/test-alert"><button>Send test alert</button></form>
