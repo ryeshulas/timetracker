@@ -135,6 +135,35 @@ def test_new_entry_from_time_entries_page(client):
                     (1, "2026-11-07", None, None, 7200, None, "paid")]
 
 
+def test_new_entry_form_needs_start_end_and_total(client):
+    make_project(client)
+    form = {"task_id": "2", "entry_date": "2026-11-05", "notes": "Kickoff", "all_times": "1", "popup": "1"}
+
+    def saved():
+        with client.app.app_context():
+            from timetracker.db import q
+            return [tuple(r) for r in q("SELECT start_time, end_time, seconds FROM time_entries ORDER BY id")]
+
+    for times, msg in (({}, b"Enter a start time"), ({"total": "1:00"}, b"Enter a start time"),
+                       ({"end_time": "10:00"}, b"Enter a start time"),
+                       ({"start_time": "09:00"}, b"Enter an end time or a total time"),
+                       ({"start_time": "09:00", "total": "abc"}, b"read the total time"),
+                       ({"start_time": "09:00", "total": "0:00"}, b"more than 0:00"),
+                       ({"start_time": "09:00", "end_time": "09:00"}, b"more than 0:00"),
+                       ({"start_time": "09:00", "total": "24:00"}, b"less than 24 hours"),
+                       ({"start_time": "09:00", "end_time": "10:00", "total": "2:00"}, b"match")):
+        page = client.post("/entries/new", data={**form, **times}).data
+        assert msg in page and b'value="Kickoff"' in page and b'name="popup" value="1"' in page, times
+        assert b'<option value="2" selected>' in page
+    assert saved() == []
+
+    for times in ({"start_time": "09:00", "total": "1:30"}, {"start_time": "09:00", "end_time": "10:30"},
+                  {"start_time": "09:00", "end_time": "10:30", "total": "1:30"}, {"start_time": "23:30", "total": "1.5"},
+                  {"start_time": "09:00", "end_time": "09:05", "total": "0.075"}):
+        assert b"window.close()" in client.post("/entries/new", data={**form, **times}).data
+    assert saved() == [("09:00", "10:30", 5400)] * 3 + [("23:30", "01:00", 5400), ("09:00", "09:05", 300)]
+
+
 def test_invoice_on_demand_matches_sample_math(client):
     make_project(client)
     client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "5:30"})
