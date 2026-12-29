@@ -1317,7 +1317,12 @@ def test_test_alert_shows_what_pushover_answered(client, monkeypatch, pushover):
     assert "req-42" in page and "no active devices" in page
     assert "ending in 1234" in page and "ending in 5678" in page and "Secret" not in page
     assert page.index("Send test alert") < page.index("Pushover accepted the test alert")  # shown by the button
-    assert "Pushover accepted" not in client.get("/settings").data.decode()  # only once
+    assert f"Last test: {util.long_date(date.today())} at " in page
+    # still there later, until the next test replaces it
+    assert "Last test: " in client.get("/settings").data.decode()
+    pushover.reply = (400, {"status": 0, "errors": ["application token is invalid"]})
+    page = client.post("/settings/test-alert", follow_redirects=True).data.decode()
+    assert page.count("Last test: ") == 1 and "Test alert failed" in page and "Pushover accepted" not in page
 
 
 def test_alert_when_automatic_invoice_is_ready(client, monkeypatch, pushover):
