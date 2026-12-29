@@ -511,17 +511,17 @@ def create_app():
                                notices=billpay.recent(), bk_folders=backups.candidates(), bk_folder=str(backups.folder()),
                                bk=backups.status(), bk_files=backups.existing()[:10], nas_root=str(backups.NAS_ROOT),
                                nas_ok=backups.NAS_ROOT.is_dir(), alerts_ok=alerts.configured(),
+                               alert_test=session.pop("alert_test", None),
                                alerts_sent=q("SELECT * FROM alerts WHERE sent_at IS NOT NULL ORDER BY id DESC LIMIT 5"))
 
     @app.route("/settings/test-alert", methods=["POST"])
     def settings_test_alert():
         try:
-            details = alerts.send_test()
-            flash("Pushover accepted the test alert. If it doesn't arrive, the lines below say what Pushover answered.", "ok")
-            for line in details:
-                flash(line, "ok")
+            result = {"ok": True, "lines": ["Pushover accepted the test alert. If it doesn't arrive, the lines below say "
+                                            "what Pushover answered.", *alerts.send_test()]}
         except alerts.AlertError as e:
-            flash(f"Test alert failed: {e}", "err")
+            result = {"ok": False, "lines": [f"Test alert failed: {e}"]}
+        session["alert_test"] = result  # shown once, next to the button
         return redirect(url_for("settings_page") + "#alerts")
 
     @app.route("/settings/test-email", methods=["POST"])
