@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block body %}
 <div class="row" style="justify-content:space-between;align-items:center"><h1>New invoice</h1><a class="btn" href="/invoices">Cancel</a></div>
+{% include "_entry_check.html" %}
 {% if not projects %}<div class="card">Create a project first.</div>{% else %}
 <form method="get" class="card">
   <b>1. Choose what to bill</b>
@@ -24,17 +25,17 @@
   <input type="hidden" name="project_id" value="{{ pid }}"><input type="hidden" name="create" value="1">
   <b>2. Pick entries</b> <span class="muted">— unbilled time for {{ p.name }}{% if p.client_name %} ({{ p.client_name }}){% endif %} at {{ p.hourly_rate|money }}/hr</span>
   <table style="margin-top:8px"><thead><tr><th><input type="checkbox" data-check-all="entry_id" checked></th><th>Client</th><th>Project</th><th>Task</th><th>Date</th><th>Start</th><th>End</th><th class="num">Time</th></tr></thead><tbody>
-  {% for e in entries %}<tr><td><input type="checkbox" name="entry_id" value="{{ e.id }}" checked data-task="{{ e.task_name }}" data-secs="{{ e.seconds }}" data-rate="{{ rate_of(e.entry_date) }}"></td><td>{{ p.client_name or '' }}</td><td>{{ p.name }}</td><td>{{ e.task_name }}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>
+  {% for e in entries %}<tr><td><input type="checkbox" name="entry_id" value="{{ e.id }}" {{ 'checked' if not posted or e.id|string in posted.getlist('entry_id') }} data-task="{{ e.task_name }}" data-secs="{{ e.seconds }}" data-rate="{{ rate_of(e.entry_date) }}"></td><td>{{ p.client_name or '' }}</td><td>{{ p.name }}</td><td>{{ e.task_name }}{% if check and check.missing.get(e.id) %}<div class="missing">Missing: {{ check.missing[e.id]|join(', ') }}</div>{% endif %}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>
   {% else %}<tr><td colspan="8" class="muted">No unbilled time matches.</td></tr>{% endfor %}
   </tbody>{% if entries %}<tfoot><tr><td colspan="7">Total</td><td class="num">{{ entries|sum(attribute='seconds')|hm }}</td></tr></tfoot>{% endif %}</table>
   {% if expenses %}
   <table style="margin-top:12px"><thead><tr><th><input type="checkbox" data-check-all="expense_id" checked></th><th>Expense</th><th>Date</th><th class="num">Amount</th></tr></thead><tbody>
-  {% for x in expenses %}<tr><td><input type="checkbox" name="expense_id" value="{{ x.id }}" checked data-amount="{{ x.amount }}"></td><td>{{ x.name }}{% if x.description %} <span class="muted">— {{ x.description }}</span>{% endif %}</td><td>{{ x.expense_date|shortdate }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}
+  {% for x in expenses %}<tr><td><input type="checkbox" name="expense_id" value="{{ x.id }}" {{ 'checked' if not posted or x.id|string in posted.getlist('expense_id') }} data-amount="{{ x.amount }}"></td><td>{{ x.name }}{% if x.description %} <span class="muted">— {{ x.description }}</span>{% endif %}</td><td>{{ x.expense_date|shortdate }}</td><td class="num">{{ x.amount|money }}</td></tr>{% endfor %}
   </tbody></table>{% endif %}
   <div class="row" style="margin-top:10px">
-    <label class="inline"><input type="checkbox" name="include_fee" {{ 'checked' if p.fixed_fee }}> Add a flat fee line</label>
-    <div style="width:240px"><input name="fee_label" placeholder="Description" value="{{ 'Monthly fee' if p.billing_cycle=='monthly' else ('Annual fee' if p.billing_cycle=='yearly' else 'Fee') }}"></div>
-    <div style="width:120px"><input type="number" step="0.01" name="fixed_fee" value="{{ p.fixed_fee or '' }}" placeholder="Amount"></div>
+    <label class="inline"><input type="checkbox" name="include_fee" {{ 'checked' if (posted.include_fee if posted else p.fixed_fee) }}> Add a flat fee line</label>
+    <div style="width:240px"><input name="fee_label" placeholder="Description" value="{{ posted.fee_label if posted else 'Monthly fee' if p.billing_cycle=='monthly' else ('Annual fee' if p.billing_cycle=='yearly' else 'Fee') }}"></div>
+    <div style="width:120px"><input type="number" step="0.01" name="fixed_fee" value="{{ (posted.fixed_fee if posted else p.fixed_fee) or '' }}" placeholder="Amount"></div>
   </div>
   <div class="expected" style="margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#f8fafc">
     <b>Expected invoice</b> <span class="muted" style="font-size:12px">— updates as you tick entries. Each task's hours are {% if rounding|int > 0 %}rounded up to {{ rounding }} minutes{% else %}exact{% endif %}, at {{ p.hourly_rate|money }}/hr.</span>
@@ -44,9 +45,9 @@
   </div>
   <p><b>3. Invoice details</b></p>
   <div class="row">
-    <div style="width:140px"><label>Invoice #</label><input name="number" value="{{ number }}"></div>
-    <div style="width:170px"><label>Invoice date</label><input type="date" name="invoice_date" value="{{ today }}"></div>
-    <div style="width:170px"><label>Due date</label><input type="date" name="due_date" value="{{ due }}"></div>
+    <div style="width:140px"><label>Invoice #</label><input name="number" value="{{ posted.number if posted else number }}"></div>
+    <div style="width:170px"><label>Invoice date</label><input type="date" name="invoice_date" value="{{ posted.invoice_date if posted else today }}"></div>
+    <div style="width:170px"><label>Due date</label><input type="date" name="due_date" value="{{ posted.due_date if posted else due }}"></div>
     <button class="primary">Create invoice</button>
     <button name="preview" value="1" formtarget="_blank" title="Opens the invoice as a PDF in a new tab. Nothing is saved.">Preview PDF</button>
     <a class="btn" href="/invoices">Cancel</a>

@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block body %}
 <h1>Dashboard</h1>
+{% include "_entry_check.html" %}
 {% if not summary %}
 <div class="card"><p>No open projects yet. <a href="/clients/new">Add a client</a>, then <a href="/projects/new">create a project</a>.</p>
 {% if not me.my_name %}<p>Also add your name and address in <a href="/settings">Settings</a> so they appear on invoices.</p>{% endif %}</div>

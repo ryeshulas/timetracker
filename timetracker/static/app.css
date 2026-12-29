@@ -53,6 +53,10 @@ tfoot td{font-weight:700;background:#fafbfc}
 .flash{padding:9px 12px;border-radius:8px;margin-bottom:12px}
 .flash.ok{background:#e3f4ea;border:1px solid #bfe3cc}
 .flash.err{background:#fbe9e7;border:1px solid #f1c3bd}
+.entrycheck{padding:9px 12px;border-radius:8px;margin-bottom:12px;background:#fdf3f2;border:1px solid #f1c3bd;color:var(--err)}
+.entrycheck ul{margin:6px 0 0;padding-left:18px}
+.entrycheck li{margin-top:4px}
+.missing{color:var(--err);font-size:12px;font-weight:600}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
 .tabs a{padding:8px 14px;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent}
 .tabs a.on{color:var(--accent);border-color:var(--accent);font-weight:600}

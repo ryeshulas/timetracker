@@ -89,6 +89,59 @@ def unbilled_expenses(project_id, before=None):
     return q(sql + " ORDER BY expense_date", args)
 
 
+class IncompleteEntries(ValueError):
+    """Raised instead of making an invoice when time entries on it are missing details."""
+
+    def __init__(self, entries):
+        self.entries = entries
+        n = len(entries)
+        super().__init__(f"Invoice not created: {n} time {'entry' if n == 1 else 'entries'} on it "
+                         f"{'is' if n == 1 else 'are'} missing details.")
+
+
+# What every time entry needs before it can go on an invoice: (column, name shown to the user)
+REQUIRED = [("client_name", "client"), ("project_name", "project"), ("task_name", "task"), ("entry_date", "date"),
+            ("start_time", "start time"), ("end_time", "end time"), ("seconds", "total time")]
+
+
+def incomplete_entries(project_id=None, task_id=None, client_id=None, entry_ids=None, invoice_id=None, before=None,
+                       include_test=True):
+    """Time entries missing something an invoice needs, as dicts with a `missing` list.
+
+    Looks at billable time not invoiced yet, or at one invoice's entries when invoice_id is given.
+    entry_ids limits it to the entries picked for an invoice.
+    """
+    sql = """SELECT e.*, k.name AS task_name, k.project_id, p.name AS project_name, c.name AS client_name
+             FROM time_entries e JOIN tasks k ON k.id = e.task_id JOIN projects p ON p.id = k.project_id
+             LEFT JOIN clients c ON c.id = p.client_id WHERE """
+    args = []
+    if invoice_id:
+        sql += "e.invoice_id = ?"
+        args.append(invoice_id)
+    else:
+        sql += UNBILLED
+        if entry_ids is None:
+            sql += " AND k.billable = 1"
+    for col, val in (("k.project_id", project_id), ("e.task_id", task_id), ("p.client_id", client_id)):
+        if val:
+            sql += f" AND {col} = ?"
+            args.append(val)
+    if before:
+        sql += " AND e.entry_date < ?"
+        args.append(str(before))
+    if not include_test:
+        sql += " AND COALESCE(p.is_test, 0) = 0"
+    picked = None if entry_ids is None else set(entry_ids)
+    out = []
+    for e in q(sql + " ORDER BY e.entry_date, e.start_time, e.id", args):
+        if picked is not None and e["id"] not in picked:
+            continue
+        missing = [name for col, name in REQUIRED if not str(e[col] or "").strip()]
+        if missing:
+            out.append(dict(e, missing=missing))
+    return out
+
+
 BASE_DATE = "0000-01-01"
 
 
@@ -126,6 +179,10 @@ def sync_current_rates():
 
 def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_date=None,
                    auto=False, fixed_fee=None, fee_label=None, number=None, period=None, commit=True):
+    """Make an invoice. Raises IncompleteEntries, saving nothing, if any time entry on it is missing details."""
+    incomplete = incomplete_entries(entry_ids=entry_ids or [])
+    if incomplete:
+        raise IncompleteEntries(incomplete)
     db = get_db()
     p = q("""SELECT p.*, c.due_days, c.payment_terms FROM projects p LEFT JOIN clients c ON c.id = p.client_id
              WHERE p.id = ?""", (project_id,), one=True)
@@ -246,21 +303,35 @@ def advance(d, cycle):
     return add_months(d, 12) if cycle == "yearly" else add_months(d, 1)
 
 
+def _projects_due(day):
+    return q("""SELECT * FROM projects WHERE status IN ('open', 'paused') AND billing_cycle != 'adhoc'
+                AND next_billing_date IS NOT NULL AND next_billing_date != '' AND next_billing_date <= ?""",
+             (day.isoformat(),))
+
+
+def on_hold(project_id=None, include_test=True):
+    """Projects whose automatic invoice is due but waiting for incomplete time entries to be fixed."""
+    return [p for p in _projects_due(today())
+            if project_id in (None, p["id"]) and (include_test or not p["is_test"])
+            and incomplete_entries(project_id=p["id"], before=parse_date(p["next_billing_date"]).replace(day=1))]
+
+
 def run_auto_invoices():
     """Create invoices for every open project whose billing date has arrived.
 
     An automatic invoice covers unbilled work dated before the first day of the
     billing date's month (an invoice made on December 4 covers November and
     anything older still unbilled). It is left in "created" status for review.
+    If any of that time is missing details, the project's invoice waits (its billing
+    date is kept) and is made on the first run after the entries are fixed.
     """
     created = []
     t = today()
-    projects = q("""SELECT * FROM projects WHERE status IN ('open', 'paused') AND billing_cycle != 'adhoc'
-                    AND next_billing_date IS NOT NULL AND next_billing_date != '' AND next_billing_date <= ?""",
-                 (t.isoformat(),))
-    for p in projects:
+    for p in _projects_due(t):
         bill_date = parse_date(p["next_billing_date"])
         cutoff = bill_date.replace(day=1)
+        if incomplete_entries(project_id=p["id"], before=cutoff):
+            continue
         prev_month = add_months(cutoff, -1)
         entries = [e["id"] for e in unbilled_entries(p["id"], before=cutoff)]
         expenses = [e["id"] for e in unbilled_expenses(p["id"], before=cutoff)]

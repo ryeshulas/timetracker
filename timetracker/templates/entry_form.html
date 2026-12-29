@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <div class="muted"><a href="/projects/{{ e.project_id }}">{{ e.project_name }}</a> › <a href="/tasks/{{ e.task_id }}">{{ e.task_name }}</a> ›</div>
 <h1>Edit time entry</h1>
+{% if missing %}<div class="entrycheck" role="alert"><b>Missing: {{ missing|join(', ') }}.</b> This entry can't go on an invoice until this is filled in.{% if 'client' in missing %} <a href="/projects/{{ e.project_id }}?tab=settings">Set the project's client</a>{% endif %}</div>{% endif %}
 {% if state and not e.invoice_id %}<div class="flash ok">This entry was billed outside this app (state: {{ state }}), so it won't be put on an invoice here. You can change that below.</div>
 {% elif state %}<div class="flash err">This entry is on invoice <a href="/invoices/{{ e.invoice_id }}">#{{ e.invoice_number }}</a> ({{ e.invoice_status }}). Changing it here won't change the invoice's hours; edit the invoice line too.</div>{% endif %}
 {% set backurl = request.args.get('back') or ('/tasks/%d'|format(e.task_id)) %}

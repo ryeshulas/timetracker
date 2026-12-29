@@ -166,9 +166,9 @@ def test_new_entry_form_needs_start_end_and_total(client):
 
 def test_invoice_on_demand_matches_sample_math(client):
     make_project(client)
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "5:30"})
-    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-04", "total": "1:00"})
-    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-11", "total": "0:30"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "14:30", "total": "5:30"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-04", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-11", "start_time": "09:00", "end_time": "09:30", "total": "0:30"})
     client.post("/projects/1/expenses", data={"expense_date": "2026-11-10", "name": "Software", "amount": "49.99"})
     r = client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1", "2", "3"],
                                            "expense_id": ["1"], "invoice_date": "2026-12-04", "due_date": "",
@@ -203,8 +203,8 @@ def test_invoice_on_demand_matches_sample_math(client):
 
 def test_invoice_edit_cancel_delete(client):
     make_project(client)
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
-    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1", "2"]})
     # edit: change qty on line 1, remove line 2, add a custom line
     client.post("/invoices/1/edit", data={"number": "010", "invoice_date": "2026-12-04", "due_date": "2026-12-18",
@@ -226,8 +226,8 @@ def test_invoice_edit_cancel_delete(client):
 
 def test_auto_invoice(client, monkeypatch):
     make_project(client, next_billing_date="2026-12-04", fixed_fee="")
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-20", "total": "3:00"})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-12-05", "total": "1:00"})  # after billing date
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-20", "start_time": "09:00", "end_time": "12:00", "total": "3:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-12-05", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})  # after billing date
     monkeypatch.setattr(invoicing, "today", lambda: date(2026, 12, 21))
     with client.app.app_context():
         made = invoicing.run_auto_invoices()
@@ -260,8 +260,8 @@ def test_rounding_merging_and_client_numbering(client):
     make_project(client)
     client.post("/settings", data={"my_name": "T", "invoice_number_width": "3", "rounding_minutes": "15"})
     client.post("/projects/1/tasks", data={"name": "new price matrix "})  # same name, different case/space
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "5:05"})
-    client.post("/entries/new", data={"task_id": "3", "entry_date": "2026-11-09", "total": "0:20"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "14:05", "total": "5:05"})
+    client.post("/entries/new", data={"task_id": "3", "entry_date": "2026-11-09", "start_time": "09:00", "end_time": "09:20", "total": "0:20"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1", "2"]})
     with client.app.app_context():
         from timetracker.db import q
@@ -279,7 +279,7 @@ def test_payment_terms_payment_and_overdue(client):
     make_project(client)
     client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "due_days": "30",
                                     "payment_terms": "Net 30. Pay by Zelle."})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"],
                                        "invoice_date": "2026-11-01"})
     with client.app.app_context():
@@ -298,11 +298,11 @@ def test_payment_terms_payment_and_overdue(client):
     ws = openpyxl.load_workbook(io.BytesIO(client.get("/invoices/1/xlsx").data)).active
     assert any(c.value == "Net 30. Pay by Zelle." for row in ws.iter_rows() for c in row)
     # locked entry needs confirmation
-    client.post("/entries/1", data={"task_id": "1", "entry_date": "2026-11-03", "total": "3:00"})
+    client.post("/entries/1", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "12:00", "total": "3:00"})
     with client.app.app_context():
         from timetracker.db import q
         assert q("SELECT seconds FROM time_entries", one=True)[0] == 3600
-    client.post("/entries/1", data={"task_id": "1", "entry_date": "2026-11-03", "total": "3:00", "confirm_locked": "1"})
+    client.post("/entries/1", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "12:00", "total": "3:00", "confirm_locked": "1"})
     with client.app.app_context():
         from timetracker.db import q
         assert q("SELECT seconds FROM time_entries", one=True)[0] == 3 * 3600
@@ -406,7 +406,7 @@ def test_ui_changes(client):
                 "/import"]:
         assert client.get(url).status_code == 200, url
     assert b"call back Tuesday" in client.get("/?view=board").data
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"]})
     assert b"ap@acme.test, jo@acme.test" in client.get("/invoices/1").data
 
@@ -549,8 +549,8 @@ def test_files_filters_totals_and_preview(client):
     assert client.get("/files/1").status_code == 404
     # hide completed tasks / hide billed entries
     client.post("/tasks/2/move", json={"status": "completed", "order": [2]})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-04", "total": "1:00", "notes": "billedone"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-04", "start_time": "09:00", "end_time": "10:00", "total": "1:00", "notes": "billedone"})
     client.post("/entries/bulk", data={"entry_id": ["2"], "imported_state": "paid"})
     page = client.get("/?project=1&view=tasks&hide_done=1").data.decode()
     assert "New Price Matrix" in page and "Weekly Meetings" not in page.split("ftabs sub")[1]
@@ -604,7 +604,7 @@ def test_send_invoice_email(client, monkeypatch):
     make_project(client)
     client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "invoice_email": "ap@acme.com",
                                          "due_days": "14", "invoice_day": "4"})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"],
                                        "invoice_date": "2026-12-04", "due_date": "", "number": ""})
     # not set up: the page explains, and nothing is sent
@@ -662,7 +662,7 @@ def test_send_test_copy_to_me(client, monkeypatch):
     monkeypatch.setenv("SMTP_PASSWORD", "x")
     make_project(client)
     client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "invoice_email": "ap@acme.com", "due_days": "14"})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
     page = client.get("/invoices/1").data.decode()
     assert "Send test to me" in page and "Email draft" not in page and "ap@acme.com" in page
@@ -685,7 +685,7 @@ def test_send_test_copy_to_me(client, monkeypatch):
 
 def test_dashboard_shows_sent_unpaid_invoices(client):
     make_project(client)
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04",
                                        "due_date": "2026-12-18"})
     page = client.get("/").data.decode()
@@ -714,7 +714,7 @@ def test_billpay_matches_payment_emails(client, monkeypatch):
     from timetracker import billpay
     make_project(client)  # invoice numbers start at 010
     for d in ("2026-11-03", "2026-11-04"):
-        client.post("/entries/new", data={"task_id": "1", "entry_date": d, "total": "2:00"})
+        client.post("/entries/new", data={"task_id": "1", "entry_date": d, "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["2"], "invoice_date": "2026-12-05"})
     with client.app.app_context():
@@ -753,7 +753,7 @@ def test_billpay_fetch_reads_mailbox_without_changing_it(client, monkeypatch):
     monkeypatch.setenv("SMTP_USER", "me@mycompany.com")
     monkeypatch.setenv("SMTP_PASSWORD", "abcd efgh")
     make_project(client)
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
     msgs = {b"1": _bill_email("010", "300.00", "<z@bill>")}
     calls = []
@@ -845,9 +845,9 @@ def test_dashboard_month_projection(client, monkeypatch):
 
 def test_rate_change_with_start_date(client):
     make_project(client)  # $150/hr
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-12-28", "total": "2:00"})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2027-01-04", "total": "1:00"})
-    client.post("/entries/new", data={"task_id": "2", "entry_date": "2027-01-05", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-12-28", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2027-01-04", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2027-01-05", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})
     client.post("/projects/1/rates", data={"rate": "175", "start": "2027-01-01"})
     with client.app.app_context():
         from timetracker.db import q
@@ -883,7 +883,7 @@ def test_payment_reminders_manual_and_automatic(client, monkeypatch):
     monkeypatch.setenv("SMTP_PASSWORD", "x")
     make_project(client)
     client.post("/clients/1", data={"number": "C001", "name": "Acme LLC", "invoice_email": "ap@acme.com", "due_days": "14"})
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "2:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
     client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-01",
                                        "due_date": "2026-12-10"})
     client.post("/invoices/1/status", data={"status": "sent"})
@@ -977,7 +977,7 @@ def test_tax_summary_and_business_expenses(client):
 
 def test_non_billable_expense_never_invoiced(client):
     make_project(client)
-    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "10:00", "total": "1:00"})
     client.post("/projects/1/expenses", data={"expense_date": "2026-11-05", "name": "Parking", "amount": "20",
                                               "billable_shown": "1", "billable": "1"})
     client.post("/projects/1/expenses", data={"expense_date": "2026-11-06", "name": "My lunch", "amount": "15",
@@ -1046,3 +1046,96 @@ def test_api_summary_unpaid_invoices(client, monkeypatch):
     assert rows["Jan '20 #010 (overdue)"] == "2.00 h · $300.00"
     assert rows["Jan '20 #011 (due 01/15/2999)"] == "2.00 h · $300.00"
     assert rows["Total owed"] == "$600.00"
+
+
+def _count(client, table="invoices"):
+    with client.app.app_context():
+        from timetracker.db import q
+        return q(f"SELECT COUNT(*) FROM {table}", one=True)[0]
+
+
+def test_incomplete_entries_block_invoice(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-04", "total": "1:00"})
+    data = {"project_id": "1", "create": "1", "entry_id": ["1", "2"], "number": "077"}
+    page = client.post("/invoices/new", data=data).data.decode()
+    assert "Invoice not created: 1 time entry on it is missing details." in page
+    assert "missing start time, end time" in page and 'value="077"' in page
+    preview = client.post("/invoices/new", data={**data, "create": "", "preview": "1"})
+    assert preview.mimetype == "text/plain" and b"missing start time, end time" in preview.data
+    assert _count(client) == 0
+    # a failed try keeps what was ticked
+    page = client.post("/invoices/new", data={**data, "entry_id": ["2"]}).data.decode()
+    assert 'name="entry_id" value="1"  data' in page and 'name="entry_id" value="2" checked' in page
+    # only the entries on the invoice are checked
+    assert client.post("/invoices/new", data={**data, "entry_id": ["1"]}).status_code == 302
+    # once fixed, the rest can be invoiced
+    client.post("/entries/2", data={"task_id": "2", "entry_date": "2026-11-04", "start_time": "09:00", "end_time": "10:00"})
+    assert client.post("/invoices/new", data={**data, "entry_id": ["2"]}).status_code == 302
+    assert _count(client) == 2
+
+
+@pytest.mark.parametrize("sql, missing", [
+    ("UPDATE projects SET client_id = NULL", "client"), ("UPDATE projects SET name = ' '", "project"),
+    ("UPDATE tasks SET name = ''", "task"), ("UPDATE time_entries SET entry_date = ''", "date"),
+    ("UPDATE time_entries SET start_time = NULL", "start time"), ("UPDATE time_entries SET end_time = ''", "end time"),
+    ("UPDATE time_entries SET seconds = 0", "total time")])
+def test_each_missing_detail_is_shown_on_every_entry_screen(client, sql, missing):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00"})
+    screens = ["/", "/?view=entries", "/entries?period=all", "/projects/1?tab=entries", "/tasks/1", "/invoices/new?project_id=1",
+               "/entries/1"]
+    for url in screens:
+        assert "entrycheck" not in client.get(url).data.decode(), url
+    with client.app.app_context():
+        from timetracker.db import ex
+        ex(sql)
+        with pytest.raises(invoicing.IncompleteEntries):
+            invoicing.create_invoice(1, [1], [])
+    for url in screens:
+        r = client.get(url)
+        page = r.data.decode()
+        assert r.status_code == 200 and "entrycheck" in page, url
+        assert f"missing {missing}" in page or f"Missing: {missing}" in page, url
+    # a month that doesn't hold the entry still shows the message
+    assert "entrycheck" in client.get("/entries?period=month&month=2025-01").data.decode()
+
+
+def test_billed_and_non_billable_time_is_not_flagged(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "1:00", "imported_state": "paid"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-03", "total": "1:00"})
+    client.post("/tasks/2", data={"name": "Weekly Meetings", "status": "planned"})  # not billable
+    assert "entrycheck" not in client.get("/entries?period=all").data.decode()
+
+
+def test_auto_invoice_waits_for_incomplete_entries(client, monkeypatch):
+    make_project(client, next_billing_date="2026-12-04", fixed_fee="100")
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-20", "total": "3:00"})
+    client.post("/projects/new", data={"name": "Other", "client_id": "1", "billing_cycle": "monthly", "hourly_rate": "100",
+                                       "status": "open", "next_billing_date": "2026-12-04", "fixed_fee": "50"})
+    monkeypatch.setattr(invoicing, "today", lambda: date(2026, 12, 21))
+    with client.app.app_context():
+        from timetracker.db import q
+        assert len(invoicing.run_auto_invoices()) == 1  # the other project isn't held up
+        assert q("SELECT next_billing_date FROM projects WHERE id = 1", one=True)[0] == "2026-12-04"
+    assert "automatic invoice for Website, due December 4, 2026, is on hold" in client.get("/").data.decode()
+    client.post("/entries/1", data={"task_id": "1", "entry_date": "2026-11-20", "start_time": "09:00", "end_time": "12:00"})
+    with client.app.app_context():
+        made = invoicing.run_auto_invoices()
+        assert len(made) == 1 and invoicing.totals(made[0])["total"] == 550.0
+        assert q("SELECT invoice_date FROM invoices WHERE id = ?", made, one=True)[0] == "2026-12-04"
+    assert "on hold" not in client.get("/").data.decode()
+
+
+def test_unsent_invoice_shows_missing_details(client):
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"]})
+    assert "entrycheck" not in client.get("/invoices/1").data.decode()
+    client.post("/entries/1", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "", "end_time": "11:00", "total": "2:00"})
+    page = client.get("/invoices/1").data.decode()
+    assert "missing start time" in page and "before you send this invoice" in page
+    client.post("/invoices/1/status", data={"status": "paid"})
+    assert "entrycheck" not in client.get("/invoices/1").data.decode()

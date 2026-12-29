@@ -59,8 +59,9 @@
 
 {% if entries %}
 <div class="card noprint" style="margin-top:16px"><h2 style="margin-top:0">Time entries on this invoice</h2>
+{% with on_invoice=True %}{% include "_entry_check.html" %}{% endwith %}
 <table><thead><tr><th>Task</th><th>Date</th><th>Start</th><th>End</th><th class="num">Time</th></tr></thead><tbody>
-{% for e in entries %}<tr><td>{{ e.task_name }}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>{% endfor %}
+{% for e in entries %}<tr><td>{{ e.task_name }}{% if check and check.missing.get(e.id) %}<div class="missing">Missing: {{ check.missing[e.id]|join(', ') }}</div>{% endif %}</td><td>{{ e.entry_date|shortdate }}</td><td>{{ e.start_time or '' }}</td><td>{{ e.end_time or '' }}</td><td class="num">{{ e.seconds|hm }}</td></tr>{% endfor %}
 </tbody><tfoot><tr><td colspan="4">Total</td><td class="num">{{ entries|sum(attribute='seconds')|hm }}</td></tr></tfoot></table></div>
 {% endif %}
 <form method="post" action="/invoices/{{ inv.id }}/delete" class="noprint" data-confirm="Click again to delete invoice" style="margin-top:12px"><button class="danger">Delete invoice</button></form>

@@ -62,6 +62,10 @@ The database is kept in `./data`, so updates don't touch your records.
 - **Lines**: one line per task, hours summed for the period. Tasks with the same name are
   merged into one line. Each task's hours are rounded up to the nearest 15 minutes
   (change in Settings; time entries always keep exact minutes).
+- **Check before invoicing**: every time entry on an invoice must have a client, project, task, date,
+  start time, end time and total time. If one doesn't, the invoice isn't created, and the screens that
+  list time entries say in red what is missing. An automatic invoice waits, keeping its billing date,
+  and is created once its entries are fixed. Time on non-billable tasks isn't checked.
 - **Expenses** are billed at cost in their own section with a subtotal.
 - **Invoice numbers** run in one sequence per client, zero-padded to 3 digits. A project's
   *starting invoice number* sets where the sequence starts.
