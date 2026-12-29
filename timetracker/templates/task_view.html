@@ -22,17 +22,18 @@
   {% else %}<tr><td colspan="7" class="muted">No time recorded yet.</td></tr>{% endfor %}
   </tbody></table>
 
-  <form method="post" action="/entries/new" class="card" style="margin-top:12px">
+  <form method="post" action="/entries/new" class="card" data-all-times style="margin-top:12px">
     <b>Add time manually</b>
-    <input type="hidden" name="task_id" value="{{ t.id }}"><input type="hidden" name="back" value="/tasks/{{ t.id }}">
+    <input type="hidden" name="task_id" value="{{ t.id }}"><input type="hidden" name="all_times" value="1"><input type="hidden" name="back" value="/tasks/{{ t.id }}">
     <div class="row" style="margin-top:6px">
-      <div style="width:150px"><label>Date</label><input type="date" name="entry_date" value="{{ today }}"></div>
-      <div style="width:110px"><label>Start</label><input type="time" name="start_time"></div>
-      <div style="width:110px"><label>End</label><input type="time" name="end_time"></div>
-      <div style="width:110px"><label>or Total (h:mm)</label><input name="total" placeholder="1:30"></div>
+      <div style="width:150px"><label>Date</label><input type="date" name="entry_date" value="{{ today }}" required></div>
+      <div style="width:128px"><label>Start</label><input type="time" name="start_time" required></div>
+      <div style="width:128px"><label>End</label><input type="time" name="end_time"></div>
+      <div style="width:110px"><label>Total (h:mm)</label><input name="total" autocomplete="off" placeholder="1:30"></div>
       <div class="field"><label>Notes</label><input name="notes"></div>
       <button class="primary">Add</button>
     </div>
+    <div class="muted" style="font-size:12px;margin-top:6px">Enter an end time or a total. The other fills in.</div>
   </form>
 </div>
 <div>
