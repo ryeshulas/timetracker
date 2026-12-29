@@ -101,13 +101,13 @@ def test_new_entry_from_time_entries_page(client):
     make_project(client)
     client.post("/projects/new", data={"name": "Old job", "client_id": "1", "hourly_rate": "100", "status": "closed"})
     client.post("/projects/2/tasks", data={"name": "Wrap up"})
-    assert b'href="/entries/new?back=' in client.get("/entries").data
+    assert b'data-popup href="/entries/new?back=' in client.get("/entries").data
     assert b'href="/entries/new?project_id=1&amp;back=' in client.get("/entries?project_id=1").data
     page = client.get("/entries/new").data
     assert b"New Price Matrix" in page and b"Weekly Meetings" in page and b"Wrap up" not in page
     assert b"Wrap up" in client.get("/entries/new?project_id=2").data
 
-    assert b'href="/entries/new?project_id=1&amp;back=/%3Fproject%3D1%26view%3Dentries"' in client.get("/?project=1&view=entries").data
+    assert b'data-popup href="/entries/new?project_id=1&amp;back=/%3Fproject%3D1%26view%3Dentries"' in client.get("/?project=1&view=entries").data
     assert b"/entries/new" not in client.get("/?project=1&view=board").data
 
     listing = "/entries?period=month&month=2026-11"

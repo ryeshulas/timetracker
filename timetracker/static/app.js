@@ -257,3 +257,24 @@ document.querySelectorAll('details.projection').forEach(d => {
   try { const saved = localStorage.getItem('proj-extra-' + d.dataset.pid + '-' + d.dataset.reset); if(saved){ d.querySelector('.proj-extra').value = saved; } } catch(_) {}
   projCalc(d);
 });
+// Links marked data-popup open their page's heading and form in a popup over the current page
+document.addEventListener('click', async e => {
+  const a = e.target.closest('a[data-popup]');
+  if(!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button || !window.HTMLDialogElement) return;
+  e.preventDefault();
+  if(a.dataset.loading) return;
+  a.dataset.loading = '1';
+  try {
+    const r = await fetch(a.href);
+    const page = new DOMParser().parseFromString(await r.text(), 'text/html');
+    const title = page.querySelector('h1'), body = title && title.parentNode.querySelector('h1 ~ .card');
+    if(!r.ok || r.redirected || !body) throw new Error('no form');  // e.g. logged out: open the page itself
+    const d = document.createElement('dialog'); d.className = 'popup';
+    title.id = 'popup-title'; d.setAttribute('aria-labelledby', title.id);
+    d.append(title, body);
+    d.addEventListener('close', () => d.remove());
+    d.addEventListener('click', ev => { if(ev.target.closest('[data-popup-close]')){ ev.preventDefault(); d.close(); } });
+    document.body.appendChild(d); d.showModal();
+  } catch(_) { window.location.href = a.href; }
+  finally { delete a.dataset.loading; }
+});

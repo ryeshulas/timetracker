@@ -17,7 +17,7 @@
     <select name="imported_state"><option value="">No, bill it here</option>
     <option value="billed">Billed elsewhere, not paid yet</option>
     <option value="paid">Billed and paid elsewhere</option></select></div>
-  <p><button class="primary">Add time entry</button> <a href="{{ backurl }}">Cancel</a></p>
+  <p><button class="primary">Add time entry</button> <a href="{{ backurl }}" data-popup-close>Cancel</a></p>
 </form>
-{% else %}<div class="card"><p>Time is recorded on a task, and there are no tasks in your open projects yet. <a href="/projects">Open a project</a> and add one first.</p></div>{% endif %}
+{% else %}<div class="card"><p>Time is recorded on a task, and there are no tasks in your open projects yet. <a href="/projects">Open a project</a> and add one first.</p><p><a href="{{ backurl }}" data-popup-close>Close</a></p></div>{% endif %}
 {% endblock %}
