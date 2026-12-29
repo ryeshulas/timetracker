@@ -113,17 +113,17 @@ def test_new_entry_from_time_entries_page(client):
     r = client.post("/entries/new", data=data)
     assert r.status_code == 302 and r.location == listing
     page = client.get(listing).data
-    assert b"Time entry added for 11/05/2026." in page and b"1:30" in page
+    assert b"Time entry added." in page and b"1:30" in page
     assert b'<option value="2" selected>' in client.get("/entries/new").data  # last task used is preselected
 
-    # nothing is saved without a task and some time, and what was typed is kept
-    for bad, msg in (({"end_time": ""}, b"Enter a start and end time"), ({"total": "0:00"}, b"Enter a start and end time"),
-                     ({"total": "abc"}, b"read the total time"), ({"task_id": ""}, b"Choose a task for")):
-        page = client.post("/entries/new", data={**data, **bad}).data
-        assert msg in page and b'value="Kickoff"' in page and listing.replace("&", "&amp;").encode() in page
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-06"})  # no time yet: saved as 0:00
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-07", "total": "2:00", "imported_state": "paid"})
     with client.app.app_context():
         from timetracker.db import q
-        assert q("SELECT COUNT(*) FROM time_entries", one=True)[0] == 1
+        rows = [tuple(r) for r in q("""SELECT task_id, entry_date, start_time, end_time, seconds, notes, imported_state
+                                       FROM time_entries ORDER BY entry_date""")]
+    assert rows == [(2, "2026-11-05", "09:00", "10:30", 5400, "Kickoff", None), (1, "2026-11-06", None, None, 0, None, None),
+                    (1, "2026-11-07", None, None, 7200, None, "paid")]
 
 
 def test_invoice_on_demand_matches_sample_math(client):

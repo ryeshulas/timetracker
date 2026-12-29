@@ -6,13 +6,17 @@
   <input type="hidden" name="back" value="{{ backurl }}">
   <div class="grid">
     <div><label>Task</label><select name="task_id" required><option value="">Choose a task</option>
-      {% for p, tasks in groups %}<optgroup label="{{ p.name }}">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id==task_id }}>{{ k.name }}{% if k.status=='completed' %} (completed){% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select></div>
-    <div><label>Date</label><input type="date" name="entry_date" value="{{ v.entry_date or today }}" required></div>
-    <div><label>Start time</label><input type="time" name="start_time" value="{{ v.start_time or '' }}"></div>
-    <div><label>End time</label><input type="time" name="end_time" value="{{ v.end_time or '' }}"></div>
-    <div><label>or Total time (h:mm)</label><input name="total" value="{{ v.total or '' }}" placeholder="1:30"><div class="muted" style="font-size:12px">Leave blank to work it out from start and end.</div></div>
+      {% for p, tasks in groups %}<optgroup label="{{ p.client_name ~ ' › ' if p.client_name }}{{ p.name }}">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id==task_id }}>{{ k.name }}{% if k.status=='completed' %} (completed){% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select></div>
+    <div><label>Date</label><input type="date" name="entry_date" value="{{ today }}" required></div>
+    <div><label>Start time</label><input type="time" name="start_time"></div>
+    <div><label>End time</label><input type="time" name="end_time"></div>
+    <div><label>or Total time (h:mm)</label><input name="total" placeholder="1:30"><div class="muted" style="font-size:12px">Leave blank to work it out from start and end.</div></div>
   </div>
-  <label style="margin-top:8px">Notes</label><input name="notes" value="{{ v.notes or '' }}">
+  <label style="margin-top:8px">Notes</label><input name="notes">
+  <div style="margin-top:8px;max-width:360px"><label>Billed outside this app?</label>
+    <select name="imported_state"><option value="">No, bill it here</option>
+    <option value="billed">Billed elsewhere, not paid yet</option>
+    <option value="paid">Billed and paid elsewhere</option></select></div>
   <p><button class="primary">Add time entry</button> <a href="{{ backurl }}">Cancel</a></p>
 </form>
 {% else %}<div class="card"><p>Time is recorded on a task, and there are no tasks in your open projects yet. <a href="/projects">Open a project</a> and add one first.</p></div>{% endif %}
