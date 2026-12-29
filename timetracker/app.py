@@ -1110,7 +1110,7 @@ def create_app():
         tid = num("task_id", cast=int)
         task = get_or_404("SELECT id, project_id FROM tasks WHERE id = ?", tid)
         end = form("end_time")
-        if request.form.get("all_times"):  # the New time entry form; the task page's quick add has no such rule
+        if request.form.get("all_times"):  # sent by both forms that add time by hand
             try:
                 end, secs = _all_times(form("start_time"), end, form("total"))
             except ValueError as err:
