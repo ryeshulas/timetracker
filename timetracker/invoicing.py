@@ -4,7 +4,7 @@ import re
 from datetime import timedelta
 
 from .db import ex, get_db, q, settings
-from .util import add_months, parse_date, today
+from .util import add_months, parse_date, short_date, today
 
 CYCLES = {"hourly": "Hourly", "monthly": "Monthly", "yearly": "Yearly", "adhoc": "Ad hoc"}
 INVOICE_STATUSES = ["created", "sent", "paid", "cancelled"]
@@ -140,6 +140,12 @@ def incomplete_entries(project_id=None, task_id=None, client_id=None, entry_ids=
         if missing:
             out.append(dict(e, missing=missing))
     return out
+
+
+def entry_line(e):
+    """One incomplete entry as text: '- 11/03/2026, Weekly Meetings: missing start time'."""
+    return (f"- {short_date(e['entry_date']) or 'No date'}, {e['task_name'] or 'no task name'}: "
+            f"missing {', '.join(e['missing'])}")
 
 
 BASE_DATE = "0000-01-01"

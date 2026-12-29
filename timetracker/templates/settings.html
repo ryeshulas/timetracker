@@ -51,6 +51,24 @@ SMTP_FROM_NAME=Your Name</pre></li>
 </ol>
 {% endif %}
 </div>
+<div class="card" id="alerts"><h2 style="margin-top:0">Phone alerts</h2>
+<p>The app can send alerts to your phone through <a href="https://pushover.net" target="_blank" rel="noopener">Pushover</a>: 2 days before a monthly invoice is created (with any time entries that would stop it), when an automatic invoice is on hold or fails, and when an automatic payment reminder can't be sent. Never for test projects.</p>
+{% if alerts_ok %}
+{% if s.pushover_last_error %}<div class="flash err">Last alert failed: {{ s.pushover_last_error }}</div>{% endif %}
+<form method="post" action="/settings/test-alert"><button>Send test alert</button></form>
+{% if alerts_sent %}<table style="margin-top:10px"><thead><tr><th>Sent</th><th>Alert</th></tr></thead><tbody>
+{% for a in alerts_sent %}<tr><td>{{ a.sent_at|shortdate }} {{ a.sent_at[11:16] }}</td><td>{{ a.title }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+{% else %}
+<p><b>Not set up yet.</b></p>
+<ol>
+  <li>Sign in at <a href="https://pushover.net" target="_blank" rel="noopener">pushover.net</a> and copy <b>Your User Key</b>.</li>
+  <li>At <a href="https://pushover.net/apps/build" target="_blank" rel="noopener">pushover.net/apps/build</a>, create an application named Time Tracker and copy its <b>API Token/Key</b>.</li>
+  <li>Add both to the <code>.env</code> file next to <code>docker-compose.yml</code> on your server:<pre style="margin:6px 0">PUSHOVER_USER_KEY=your user key
+PUSHOVER_API_TOKEN=your application's token</pre></li>
+  <li>Run <code>docker compose up -d</code> and come back here to send a test alert.</li>
+</ol>
+{% endif %}
+</div>
 <div class="card"><h2 style="margin-top:0">BILL payments</h2>
 <p>When a client pays you through BILL (bill.com), BILL emails you a payment notice. With this on, the app reads those notices from your Gmail every 2 hours, using the same app password. If a notice has an invoice's number and amount, that invoice is marked Paid with the date and "BILL" as the method. Anything less certain waits on the dashboard for you to confirm. Your emails are only read, never changed or marked as read.</p>
 {% if not mail_ok %}<p class="muted">Set up email sending above first; this uses the same settings. IMAP must be on in Gmail (Settings › See all settings › Forwarding and POP/IMAP).</p>

@@ -108,6 +108,26 @@ subject and message for you to check. Sending attaches the PDF, marks a Created 
 on the invoice. The default subject, message and signature are set in Settings. Another mail provider works too:
 set `SMTP_HOST` and `SMTP_PORT`.
 
+## Phone alerts (Pushover)
+
+The app can send alerts to your phone through [Pushover](https://pushover.net). It is off until both keys are set:
+
+1. Copy **Your User Key** from https://pushover.net after signing in.
+2. Create an application at https://pushover.net/apps/build (name it Time Tracker) and copy its **API Token/Key**.
+3. Put them in `.env` as `PUSHOVER_USER_KEY` and `PUSHOVER_API_TOKEN`, then run `docker compose up -d`.
+4. Use **Send test alert** in Settings › Phone alerts.
+
+You get one alert for each of these:
+
+- 2 days before a monthly invoice is due to be created (Monthly and Hourly projects), listing any time entries that
+  would stop it.
+- An automatic invoice on hold because time entries are missing details, or one that failed with an error.
+- An automatic payment reminder that couldn't be emailed, or has no address to go to.
+
+The app looks for these every 5 minutes between 8 AM and 6 PM. Problems you see on screen as they happen, such as an
+invoice you create or send yourself, don't also go to your phone. Test projects never send alerts. The keys stay in `.env` and are
+never stored in the database or backups; project, client and task names in an alert do pass through Pushover.
+
 ## BILL (bill.com) payments
 
 If clients pay you through BILL, turn on **Settings > BILL payments**. Every 2 hours the app reads BILL's

@@ -1145,3 +1145,162 @@ def test_unsent_invoice_shows_missing_details(client):
     assert "missing start time" in page and "before you send this invoice" in page
     client.post("/invoices/1/status", data={"status": "paid"})
     assert "entrycheck" not in client.get("/invoices/1").data.decode()
+
+
+@pytest.fixture()
+def pushover(monkeypatch):
+    """A stand-in Pushover server. `reply` is the (status, body) it answers with; `got` is what it received."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs
+
+    from timetracker import alerts
+
+    class Server(HTTPServer):
+        reply, got = (200, {"status": 1}), []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            self.server.got.append({k: v[0] for k, v in parse_qs(body).items()})
+            self.send_response(self.server.reply[0])
+            self.end_headers()
+            self.wfile.write(json.dumps(self.server.reply[1]).encode())
+
+        def log_message(self, *a):
+            pass
+    srv = Server(("127.0.0.1", 0), Handler)
+    srv.got = []
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(alerts, "API_URL", f"http://127.0.0.1:{srv.server_port}/1/messages.json")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("PUSHOVER_USER_KEY", "userkey")
+    monkeypatch.setenv("PUSHOVER_API_TOKEN", "apptoken")
+    monkeypatch.setitem(alerts._pause, "until", 0.0)
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def _alert_run(client, monkeypatch, day):
+    """What the background loop does on this day."""
+    from timetracker import alerts
+    monkeypatch.setattr(alerts, "today", lambda: day)
+    monkeypatch.setattr(invoicing, "today", lambda: day)
+    with client.app.app_context():
+        alerts.check_invoices()
+        return alerts.flush()
+
+
+def test_alert_two_days_before_monthly_invoice(client, monkeypatch, pushover):
+    make_project(client, next_billing_date="2026-12-04")
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00"})
+    client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-12-01", "total": "1:00"})  # on the next invoice
+    assert _alert_run(client, monkeypatch, date(2026, 12, 1)) == 0
+    assert _alert_run(client, monkeypatch, date(2026, 12, 2)) == 1
+    a = pushover.got[0]
+    assert (a["user"], a["token"], a["title"]) == ("userkey", "apptoken", "Invoice for Website on December 4, 2026")
+    assert "(Acme LLC)" in a["message"] and "No time entries would stop it" in a["message"]
+    assert _alert_run(client, monkeypatch, date(2026, 12, 2)) == 0  # once per invoice
+    assert _alert_run(client, monkeypatch, date(2026, 12, 3)) == 0
+
+
+def test_reminder_lists_entries_that_would_stop_the_invoice(client, monkeypatch, pushover):
+    make_project(client, next_billing_date="2026-12-04", billing_cycle="hourly")
+    for _ in range(40):
+        client.post("/entries/new", data={"task_id": "2", "entry_date": "2026-11-20", "total": "1:00"})
+    assert _alert_run(client, monkeypatch, date(2026, 12, 3)) == 1  # late start: still sent the day before
+    text = pushover.got[0]["message"]
+    assert "40 time entries are missing details and would stop it:" in text
+    assert "- 11/20/2026, Weekly Meetings: missing start time, end time" in text
+    assert text.endswith(" more.") and len(text) <= 1024
+
+
+@pytest.mark.parametrize("kw", [{"is_test": "1"}, {"billing_cycle": "adhoc"}, {"billing_cycle": "yearly"}, {"status": "closed"}])
+def test_no_reminder_for_other_projects(client, monkeypatch, pushover, kw):
+    make_project(client, next_billing_date="2026-12-04", **kw)
+    assert _alert_run(client, monkeypatch, date(2026, 12, 2)) == 0
+
+
+def test_alert_when_automatic_invoice_is_on_hold(client, monkeypatch, pushover):
+    make_project(client, next_billing_date="2026-12-04")
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-20", "total": "3:00"})
+    assert _alert_run(client, monkeypatch, date(2026, 12, 4)) == 1
+    assert pushover.got[0]["title"] == "Invoice for Website is on hold"
+    assert "1 time entry is missing details:\n- 11/20/2026, New Price Matrix" in pushover.got[0]["message"]
+    assert _alert_run(client, monkeypatch, date(2026, 12, 5)) == 0
+
+
+def test_alert_when_automatic_invoice_fails(client, monkeypatch, pushover):
+    from timetracker import alerts
+    from timetracker.db import get_db, q
+    make_project(client)
+
+    def broken():
+        get_db().execute("INSERT INTO invoices(number, invoice_date) VALUES ('X', '2026-12-04')")
+        raise RuntimeError("disk trouble")
+    monkeypatch.setattr(invoicing, "run_auto_invoices", broken)
+    client.app.config["PROPAGATE_EXCEPTIONS"] = False
+    import time
+    later = time.time() + 400
+    monkeypatch.setattr("timetracker.app.time.time", lambda: later)  # the 5-minute check is due
+    assert client.get("/").status_code == 500
+    with client.app.app_context():
+        assert q("SELECT COUNT(*) FROM invoices", one=True)[0] == 0  # nothing half-made is kept
+        assert alerts.flush() == 1
+    assert "disk trouble" in pushover.got[0]["message"]
+
+
+def test_alert_when_payment_reminder_cant_go_out(client, monkeypatch, pushover):
+    from timetracker import alerts, mailer
+    from timetracker.db import ex
+    make_project(client)
+    monkeypatch.setenv("SMTP_USER", "me@mycompany.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "x")
+    with client.app.test_request_context():
+        ex("UPDATE settings SET value = '1' WHERE key = 'reminder_auto'")
+        ex("""INSERT INTO invoices(project_id, client_id, number, invoice_date, due_date, status)
+              VALUES (1, 1, '010', '2020-01-01', '2020-01-15', 'sent')""")
+        client.app.auto_reminders()
+        client.app.auto_reminders()
+        assert alerts.flush() == 1
+        ex("UPDATE clients SET invoice_email = 'ap@acme.com'")
+
+        def refuse(*a, **k):
+            raise OSError("no route")
+        monkeypatch.setattr(mailer, "send", refuse)
+        client.app.auto_reminders()
+        client.app.auto_reminders()
+        assert alerts.flush() == 1
+    assert "no email address" in pushover.got[0]["message"] and "no route" in pushover.got[1]["message"]
+
+
+def test_failed_alert_is_kept_and_refused_keys_are_not_retried(client, monkeypatch, pushover):
+    from timetracker import alerts
+    make_project(client, next_billing_date="2026-12-04")
+    day = date(2026, 12, 2)
+    pushover.reply = (500, {})
+    assert _alert_run(client, monkeypatch, day) == 0
+    monkeypatch.setitem(alerts._pause, "until", 0.0)  # a few minutes later
+    pushover.reply = (400, {"status": 0, "errors": ["application token is invalid"]})
+    assert _alert_run(client, monkeypatch, day) == 0
+    assert _alert_run(client, monkeypatch, day) == 0
+    assert len(pushover.got) == 2
+    for url in ("/", "/settings"):
+        assert "application token is invalid" in client.get(url).data.decode()
+    pushover.reply = (200, {"status": 1})
+    assert "Test alert sent" in client.post("/settings/test-alert", follow_redirects=True).data.decode()
+    assert _alert_run(client, monkeypatch, day) == 1
+    assert "application token is invalid" not in client.get("/").data.decode()
+    assert "Invoice for Website on December 4, 2026" in client.get("/settings").data.decode()
+
+
+def test_alerts_are_off_without_keys(client, monkeypatch, pushover):
+    make_project(client, next_billing_date="2026-12-04")
+    monkeypatch.delenv("PUSHOVER_API_TOKEN")
+    assert _alert_run(client, monkeypatch, date(2026, 12, 2)) == 0
+    assert "Test alert failed" in client.post("/settings/test-alert", follow_redirects=True).data.decode()
+    monkeypatch.setenv("PUSHOVER_API_TOKEN", "apptoken")
+    assert _alert_run(client, monkeypatch, date(2026, 12, 6)) == 0  # nothing old goes out once it's turned on
+    assert pushover.got == []

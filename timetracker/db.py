@@ -199,6 +199,14 @@ CREATE TABLE IF NOT EXISTS attachments (
     uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS alerts (   -- phone alerts (Pushover), see alerts.py
+    id INTEGER PRIMARY KEY,
+    key TEXT UNIQUE NOT NULL,      -- what the alert is about, so it is sent only once
+    title TEXT, message TEXT,
+    created_at TEXT,
+    sent_at TEXT                   -- empty while waiting to be sent
+);
+
 CREATE INDEX IF NOT EXISTS ix_entries_task ON time_entries(task_id);
 CREATE INDEX IF NOT EXISTS ix_entries_date ON time_entries(entry_date);
 CREATE INDEX IF NOT EXISTS ix_entries_invoice ON time_entries(invoice_id);
