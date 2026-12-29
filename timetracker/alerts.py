@@ -53,8 +53,8 @@ def configured():
 
 
 def send(title, message):
-    """Send one alert now. Raises AlertError unless Pushover accepted it."""
-    _post(API_URL, {"title": title[:MAX_TITLE], "message": message[:MAX_MESSAGE]})
+    """Send one alert now and return Pushover's answer. Raises AlertError unless Pushover accepted it."""
+    return _post(API_URL, {"title": title[:MAX_TITLE], "message": message[:MAX_MESSAGE]})
 
 
 def _post(url, fields):
@@ -92,16 +92,28 @@ def _set_error(text):
 def send_test():
     """The Settings button. A test that works also lets waiting alerts go out again.
 
-    Returns the names of the devices on the Pushover account, or None if Pushover didn't say. Pushover accepting
-    a message doesn't mean a phone got it, so the names help find out where it went.
+    Returns lines describing what Pushover answered. Pushover accepting a message doesn't mean a phone got it, so
+    they hold what is needed to find out where it went. Keys are shown by their last 4 characters only.
     """
-    send("Time tracker test", "This is a test from your time tracker. Invoice alerts will arrive like this one.")
+    c = config()
+    answer = send("Time tracker test", "This is a test from your time tracker. Invoice alerts will arrive like this one.")
     _pause["until"] = 0.0
     _set_error("")
+    lines = [f"Pushover's answer: {_plain(answer)}",
+             f"Keys used: user key ending in {c['user'][-4:]}, API token ending in {c['token'][-4:]}"]
     try:
-        return _post(VALIDATE_URL, {}).get("devices")
-    except AlertError:
-        return None
+        lines.append(f"Account check: {_plain(_post(VALIDATE_URL, {}))}")
+    except AlertError as e:
+        lines.append(f"Account check failed: {e}")
+    return lines
+
+
+def _plain(answer):
+    """Pushover's answer as text, without the keys should it ever repeat them."""
+    text = json.dumps(answer)
+    for name, key in config().items():
+        text = text.replace(key, f"({name} key)")
+    return text[:800]
 
 
 def add(key, title, message):

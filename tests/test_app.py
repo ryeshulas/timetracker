@@ -1307,10 +1307,15 @@ def test_alerts_are_off_without_keys(client, monkeypatch, pushover):
     assert pushover.got == []
 
 
-def test_test_alert_names_the_devices(client, pushover):
-    pushover.reply = (200, {"status": 1, "devices": ["rons-phone"]})
+def test_test_alert_shows_what_pushover_answered(client, monkeypatch, pushover):
+    monkeypatch.setenv("PUSHOVER_USER_KEY", "uSecretUserKey1234")
+    monkeypatch.setenv("PUSHOVER_API_TOKEN", "aSecretToken5678")
+    pushover.reply = (200, {"status": 1, "request": "req-42", "info": "no active devices", "devices": ["rons-phone"],
+                            "echo": "uSecretUserKey1234"})
     page = client.post("/settings/test-alert", follow_redirects=True).data.decode()
     assert "Pushover accepted the test alert" in page and "rons-phone" in page
+    assert "req-42" in page and "no active devices" in page
+    assert "ending in 1234" in page and "ending in 5678" in page and "Secret" not in page
 
 
 def test_alert_when_automatic_invoice_is_ready(client, monkeypatch, pushover):
