@@ -1064,15 +1064,33 @@ def create_app():
             flash("Tick at least one entry first.", "err")
         return back(url_for("entries"))
 
-    @app.route("/entries/new", methods=["POST"])
+    @app.route("/entries/new", methods=["GET", "POST"])
     def entry_new():
+        if request.method == "GET":
+            return _entry_new_form(request.args.get("project_id", type=int))
         tid = num("task_id", cast=int)
         get_or_404("SELECT id FROM tasks WHERE id = ?", tid)
         secs = _entry_seconds()
-        ex("INSERT INTO time_entries(task_id, entry_date, start_time, end_time, seconds, notes) VALUES (?,?,?,?,?,?)",
-           (tid, form("entry_date", today().isoformat()), form("start_time"), form("end_time"), secs, form("notes")))
+        st = form("imported_state")
+        ex("""INSERT INTO time_entries(task_id, entry_date, start_time, end_time, seconds, notes, imported_state)
+              VALUES (?,?,?,?,?,?,?)""",
+           (tid, form("entry_date", today().isoformat()), form("start_time"), form("end_time"), secs, form("notes"),
+            st if st in ("billed", "paid") else None))
         flash("Time entry added.", "ok")
         return back(url_for("task_view", tid=tid))
+
+    def _entry_new_form(project_id):
+        """Form to add time by hand. Lists tasks of open projects, plus project_id even if it's closed or a test."""
+        projects = project_list(open_only=True)
+        if project_id and project_id not in [p["id"] for p in projects]:
+            projects = q("""SELECT p.*, c.name AS client_name FROM projects p LEFT JOIN clients c ON c.id = p.client_id
+                            WHERE p.id = ?""", (project_id,)) + projects
+        groups = [(p, task_rows(p["id"])) for p in projects]
+        # start on the task worked on most recently
+        listed = [t for p, tasks in groups for t in tasks if t["last_date"] and project_id in (None, p["id"])]
+        task_id = max(listed, key=lambda t: t["last_date"])["id"] if listed else None
+        return render_template("entry_new.html", groups=[g for g in groups if g[1]], task_id=task_id,
+                               today=today().isoformat(), backurl=request.values.get("back") or url_for("entries"))
 
     def _entry_seconds(current=0):
         total = form("total")
