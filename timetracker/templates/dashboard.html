@@ -74,7 +74,7 @@
 <div style="margin-top:14px">
 {% if view=='board' and board %}{% include "_board.html" %}{% endif %}
 {% if view=='tasks' %}{% include "_task_list.html" %}{% endif %}
-{% if view=='entries' %}<div class="row noprint" style="justify-content:flex-end;margin:10px 0"><a class="btn primary" href="/entries/new?project_id={{ pid }}&amp;back={{ request.full_path|urlencode }}">+ New time entry</a></div>
+{% if view=='entries' %}<div class="row noprint" style="justify-content:flex-end;margin:10px 0"><a class="btn primary" data-popup href="/entries/new?project_id={{ pid }}&amp;back={{ request.full_path|urlencode }}">+ New time entry</a></div>
 {% set rows = entries %}{% include "_entries_table.html" %}{% endif %}
 </div>
 </div>
