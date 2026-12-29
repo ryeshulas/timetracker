@@ -8,7 +8,7 @@
   {% if bulk %}<td>{% if not r.invoice_id %}<input type="checkbox" name="entry_id" value="{{ r.id }}" form="bulkform">{% endif %}</td>{% endif %}
   <td>{{ r.client_name or '' }}</td>
   <td><a href="/projects/{{ r.project_id }}">{{ r.project_name }}</a>{% if r.is_test %} <span class="badge test">test</span>{% endif %}</td>
-  <td><a href="/tasks/{{ r.task_id }}">{{ r.task_name }}</a></td>
+  <td><a href="/tasks/{{ r.task_id }}">{{ r.task_name }}</a>{% if check and check.missing.get(r.id) %}<div class="missing">Missing: {{ check.missing[r.id]|join(', ') }}</div>{% endif %}</td>
   <td>{{ r.entry_date|shortdate }}</td><td>{{ r.start_time or '' }}</td><td>{{ r.end_time or '' }}</td>
   <td class="num">{{ r.seconds|hm }}</td>
   <td>{% if st %}<span class="badge {{ st }}">{{ st }}</span>{% endif %}</td>

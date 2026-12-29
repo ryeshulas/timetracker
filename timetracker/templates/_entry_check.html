@@ -1,0 +1,13 @@
+{# expects: check (from entry_check in app.py), on_invoice optional. Red message for time entries missing details an invoice needs. #}
+{% if check and check.rows %}{% set n = check.rows|length %}
+<div class="entrycheck noprint" role="alert">
+  <b>{{ n }} time {{ 'entry is' if n == 1 else 'entries are' }} missing details.</b>
+  {% if on_invoice %}Fix {{ 'it' if n == 1 else 'them' }} before you send this invoice.{% else %}{{ 'It' if n == 1 else 'They' }} can't go on an invoice until {{ 'this is' if n == 1 else 'these are' }} filled in.{% endif %}
+  {% for p in check.hold %}<div>The automatic invoice for {{ p.name }}, due {{ p.next_billing_date|longdate }}, is on hold until its time entries are fixed.</div>{% endfor %}
+  <ul>{% for r in check.rows[:10] %}
+    <li>{{ (r.entry_date|shortdate) or 'No date' }} · {{ r.project_name or 'No project name' }} · {{ r.task_name or 'No task name' }}: missing {{ r.missing|join(', ') }}
+      {% if r.missing != ['client'] %}<a class="btn sm edit" href="/entries/{{ r.id }}?back={{ check.back|urlencode }}">Edit</a>{% endif %}
+      {% if 'client' in r.missing %}<a class="btn sm" href="/projects/{{ r.project_id }}?tab=settings">Set the project's client</a>{% endif %}</li>{% endfor %}
+  </ul>
+  {% if n > 10 %}<div>And {{ n - 10 }} more.</div>{% endif %}
+</div>{% endif %}

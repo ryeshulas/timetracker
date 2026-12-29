@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block body %}
 <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:10px"><h1>Time entries</h1><a class="btn primary" data-popup="time-entry" href="/entries/new?{% if f.project_id %}project_id={{ f.project_id }}&amp;{% endif %}back={{ request.full_path|urlencode }}">+ New time entry</a></div>
+{% include "_entry_check.html" %}
 <form method="get" class="card">
   <div class="row">
     <div style="width:150px"><label>Period</label><select name="period" onchange="this.form.submit()">

@@ -11,7 +11,7 @@
 
 {% elif tab=='tasks' %}{% include "_task_list.html" %}
 
-{% elif tab=='entries' %}{% set rows = entries %}{% include "_entries_table.html" %}
+{% elif tab=='entries' %}{% include "_entry_check.html" %}{% set rows = entries %}{% include "_entries_table.html" %}
 <p class="muted" style="margin-top:8px">{{ rows|length }} entries · {{ rows|sum(attribute='seconds')|hm }} hours</p>
 
 {% elif tab=='expenses' %}

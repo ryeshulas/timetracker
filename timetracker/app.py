@@ -331,6 +331,16 @@ def create_app():
            ("1" if request.form.get("show") else "0",))
         return back(url_for("dashboard"))
 
+    def entry_check(back_url=None, **scope):
+        """For screens that list time entries: what _entry_check.html needs to show missing details in red."""
+        # a test project (or its task) opened on purpose still shows
+        test = show_test() or bool(scope.get("project_id") or scope.get("task_id") or scope.get("invoice_id"))
+        rows = invoicing.incomplete_entries(include_test=test, **scope)
+        hold = [] if {"task_id", "client_id", "invoice_id"} & {k for k, v in scope.items() if v} else \
+            invoicing.on_hold(scope.get("project_id"), include_test=test)
+        return {"rows": rows, "missing": {r["id"]: r["missing"] for r in rows}, "hold": hold,
+                "back": back_url or request.full_path}
+
     # ------------------------------------------------------------- dashboard
     def _month_projection(p):
         """This month's unbilled time priced the way an invoice would be (per task, rounded), plus any monthly fee."""
@@ -368,6 +378,8 @@ def create_app():
             by_month = {}
             for e in q("""SELECT e.entry_date, e.seconds FROM time_entries e JOIN tasks k ON k.id = e.task_id
                           WHERE k.project_id = ? AND e.invoice_id IS NULL AND e.imported_state IS NULL""", (p["id"],)):
+                if not e["entry_date"]:
+                    continue  # no month to put it in; the missing details message points it out
                 m = by_month.setdefault(e["entry_date"][:7], {"ym": e["entry_date"][:7], "secs": 0, "amount": 0.0})
                 m["secs"] += e["seconds"]
                 m["amount"] += e["seconds"] / 3600 * invoicing.rate_for(p["id"], e["entry_date"], p["hourly_rate"] or 0)
@@ -397,7 +409,7 @@ def create_app():
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
                                state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
-                               notices=billpay.pending(), bk=backups.status(),
+                               check=entry_check(), notices=billpay.pending(), bk=backups.status(),
                                open_invoices=q("""SELECT i.id, i.number, c.name AS client_name FROM invoices i
                                                   LEFT JOIN clients c ON c.id = i.client_id
                                                   WHERE i.status IN ('created','sent') ORDER BY i.invoice_date"""),
@@ -729,15 +741,16 @@ def create_app():
         invoices = q("SELECT * FROM invoices WHERE project_id = ? ORDER BY invoice_date DESC, id DESC", (pid,))
         inv_totals = {i["id"]: invoicing.totals(i["id"])["total"] for i in invoices}
         state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
-        entries = tasks = None
+        entries = tasks = check = None
         if tab == "entries":
+            check = entry_check(project_id=pid)
             sql, args = _entry_sql({"project_id": pid, "state": state})
             entries = q(sql, args)
         if tab == "tasks":
             tasks = task_rows(pid, request.args.get("hide_done") == "1")
         files = attachments.for_("project_id", pid) if tab == "files" else []
         return render_template("project_view.html", p=p, tab=tab, board=board_tasks(pid), expenses=expenses, files=files,
-                               entries=entries, tasks=tasks, state=state,
+                               entries=entries, tasks=tasks, state=state, check=check,
                                invoices=invoices, inv_totals=inv_totals,
                                clients=q("SELECT * FROM clients ORDER BY name"),
                                next_number=invoicing.next_invoice_number(pid), today=today().isoformat(),
@@ -912,7 +925,7 @@ def create_app():
                        LEFT JOIN invoices i ON i.id = e.invoice_id WHERE e.task_id = ?
                        ORDER BY e.entry_date DESC, e.start_time DESC""", (tid,))
         tm = next((x for x in timers.active_timers() if x["task_id"] == tid), None)
-        return render_template("task_view.html", t=t, entries=entries, timer=tm, files=attachments.for_("task_id", tid),
+        return render_template("task_view.html", t=t, entries=entries, check=entry_check(task_id=tid), timer=tm, files=attachments.for_("task_id", tid),
                                total=sum(e["seconds"] for e in entries), today=today().isoformat())
 
     @app.route("/tasks/<int:tid>/delete", methods=["POST"])
@@ -1045,7 +1058,8 @@ def create_app():
                             r["invoice_number"] or ""])
             return Response(buf.getvalue(), mimetype="text/csv",
                             headers={"Content-Disposition": "attachment; filename=time-entries.csv"})
-        return render_template("entries.html", rows=rows, f=f, total=total, amount=amount,
+        return render_template("entries.html", rows=rows, f=f,
+                               check=entry_check(project_id=f["project_id"], client_id=f["client_id"]), total=total, amount=amount,
                                clients=q("SELECT * FROM clients ORDER BY name"), projects=project_list(),
                                tasks=q("SELECT DISTINCT k.name FROM tasks k JOIN projects p ON p.id = k.project_id WHERE 1=1"
                                        + no_test() + " ORDER BY k.name"),
@@ -1178,7 +1192,8 @@ def create_app():
             flash("Time entry saved.", "ok")
             return back(url_for("task_view", tid=task_id))
         tasks = q("SELECT id, name FROM tasks WHERE project_id = ? ORDER BY name", (e["project_id"],))
-        return render_template("entry_form.html", e=e, tasks=tasks,
+        check = entry_check(task_id=e["task_id"])
+        return render_template("entry_form.html", e=e, tasks=tasks, missing=check["missing"].get(eid),
                                state=invoicing.billing_state(e["invoice_id"], e["invoice_status"], e["imported_state"]))
 
     # -------------------------------------------------------------- invoices
@@ -1217,6 +1232,8 @@ def create_app():
                                                   number=form("number"), commit=False)
                 inv, client, project, t = _invoice_bundle(inv_id)
                 data = to_pdf(inv, client, project, settings(), t)
+            except invoicing.IncompleteEntries as err:
+                return Response(_incomplete_text(err), mimetype="text/plain")
             finally:
                 db.rollback()  # a preview never saves anything
             return Response(data, mimetype="application/pdf",
@@ -1229,11 +1246,15 @@ def create_app():
             if not entry_ids and not expense_ids and not fee:
                 flash("Pick at least one time entry, expense or fee to invoice.", "err")
             else:
-                inv_id = invoicing.create_invoice(pid, entry_ids, expense_ids, form("invoice_date"),
-                                                  form("due_date"), fixed_fee=fee,
-                                                  fee_label=form("fee_label") or "Fee", number=form("number"))
-                flash("Invoice created. Time and expenses on it are now marked billed.", "ok")
-                return redirect(url_for("invoice_view", iid=inv_id))
+                try:
+                    inv_id = invoicing.create_invoice(pid, entry_ids, expense_ids, form("invoice_date"),
+                                                      form("due_date"), fixed_fee=fee,
+                                                      fee_label=form("fee_label") or "Fee", number=form("number"))
+                except invoicing.IncompleteEntries as err:
+                    flash(f"{err} Fix the entries below or untick them, then create the invoice again.", "err")
+                else:
+                    flash("Invoice created. Time and expenses on it are now marked billed.", "ok")
+                    return redirect(url_for("invoice_view", iid=inv_id))
         f = {"date_from": request.values.get("date_from") or None, "date_to": request.values.get("date_to") or None,
              "task_ids": [int(x) for x in request.values.getlist("task_id") if x]}
 
@@ -1249,11 +1270,20 @@ def create_app():
         entries = invoicing.unbilled_entries(pid, f["date_from"], f["date_to"], f["task_ids"]) if pid else []
         expenses = invoicing.unbilled_expenses(pid) if pid else []
         due = (today() + timedelta(days=(p["due_days"] if p and p["due_days"] is not None else 14))).isoformat()
+        here = url_for("invoice_new", project_id=pid, date_from=f["date_from"], date_to=f["date_to"], task_id=f["task_ids"])
+        # when the form comes back with a message, keep what was ticked and typed
+        posted = request.form if request.method == "POST" else None
         return render_template("invoice_new.html", projects=projects, pid=pid, p=p, entries=entries, expenses=expenses,
+                               check=entry_check(here, project_id=pid) if pid else None, posted=posted,
                                tasks=tasks, f=f, today=today().isoformat(), due=due,
                                rounding=settings().get("rounding_minutes") or "0", quick=_quick_ranges(),
                                rate_of=lambda d: invoicing.rate_for(pid, d, (p["hourly_rate"] if p else 0) or 0),
                                number=invoicing.next_invoice_number(pid) if pid else "")
+
+    def _incomplete_text(err):
+        lines = [f"- {short_date(e['entry_date']) or 'No date'}, {e['task_name'] or 'no task name'}: "
+                 f"missing {', '.join(e['missing'])}" for e in err.entries]
+        return "\n".join([str(err), "", *lines])
 
     def _quick_ranges():
         t = today()
@@ -1277,7 +1307,9 @@ def create_app():
         recipients = q("""SELECT * FROM contacts WHERE client_id = ? AND receive_invoices = 1""",
                        (inv["client_id"],)) if inv["client_id"] else []
         addresses = _invoice_recipients(inv, client)
-        return render_template("invoice_view.html", inv=inv, client=client, project=project, t=t, entries=entries,
+        # once an invoice has gone out its entries are history, so only an unsent one is checked
+        check = entry_check(invoice_id=iid) if inv["status"] == "created" else None
+        return render_template("invoice_view.html", check=check, inv=inv, client=client, project=project, t=t, entries=entries,
                                recipients=recipients, addresses=addresses, my_address=mailer.config()["user"], edit=request.args.get("edit") == "1",
                                files=attachments.for_("invoice_id", iid), mail_ok=mailer.configured(),
                                emails=q("SELECT * FROM email_log WHERE invoice_id = ? ORDER BY id DESC", (iid,)),
