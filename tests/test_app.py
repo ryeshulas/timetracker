@@ -96,6 +96,36 @@ def test_entry_edit_and_listing(client):
     assert "Weekly" not in client.get("/entries?period=all&task=Price").data.decode().split("<tbody>")[1]
 
 
+def test_new_entry_from_time_entries_page(client):
+    assert b"no tasks in your open projects" in client.get("/entries/new").data
+    make_project(client)
+    client.post("/projects/new", data={"name": "Old job", "client_id": "1", "hourly_rate": "100", "status": "closed"})
+    client.post("/projects/2/tasks", data={"name": "Wrap up"})
+    assert b'href="/entries/new?back=' in client.get("/entries").data
+    assert b'href="/entries/new?project_id=1&amp;back=' in client.get("/entries?project_id=1").data
+    page = client.get("/entries/new").data
+    assert b"New Price Matrix" in page and b"Weekly Meetings" in page and b"Wrap up" not in page
+    assert b"Wrap up" in client.get("/entries/new?project_id=2").data
+
+    listing = "/entries?period=month&month=2026-11"
+    data = {"task_id": "2", "entry_date": "2026-11-05", "start_time": "09:00", "end_time": "10:30", "notes": "Kickoff",
+            "back": listing}
+    r = client.post("/entries/new", data=data)
+    assert r.status_code == 302 and r.location == listing
+    page = client.get(listing).data
+    assert b"Time entry added for 11/05/2026." in page and b"1:30" in page
+    assert b'<option value="2" selected>' in client.get("/entries/new").data  # last task used is preselected
+
+    # nothing is saved without a task and some time, and what was typed is kept
+    for bad, msg in (({"end_time": ""}, b"Enter a start and end time"), ({"total": "0:00"}, b"Enter a start and end time"),
+                     ({"total": "abc"}, b"read the total time"), ({"task_id": ""}, b"Choose a task for")):
+        page = client.post("/entries/new", data={**data, **bad}).data
+        assert msg in page and b'value="Kickoff"' in page and listing.replace("&", "&amp;").encode() in page
+    with client.app.app_context():
+        from timetracker.db import q
+        assert q("SELECT COUNT(*) FROM time_entries", one=True)[0] == 1
+
+
 def test_invoice_on_demand_matches_sample_math(client):
     make_project(client)
     client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "total": "5:30"})

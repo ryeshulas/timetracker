@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block body %}
+<div class="muted"><a href="/entries">Time entries</a> ›</div>
+<h1>New time entry</h1>
+{% if groups %}
+<form method="post" action="/entries/new" class="card" style="max-width:720px">
+  <input type="hidden" name="back" value="{{ backurl }}">
+  <div class="grid">
+    <div><label>Task</label><select name="task_id" required><option value="">Choose a task</option>
+      {% for p, tasks in groups %}<optgroup label="{{ p.name }}">{% for k in tasks %}<option value="{{ k.id }}" {{ 'selected' if k.id==task_id }}>{{ k.name }}{% if k.status=='completed' %} (completed){% endif %}</option>{% endfor %}</optgroup>{% endfor %}</select></div>
+    <div><label>Date</label><input type="date" name="entry_date" value="{{ v.entry_date or today }}" required></div>
+    <div><label>Start time</label><input type="time" name="start_time" value="{{ v.start_time or '' }}"></div>
+    <div><label>End time</label><input type="time" name="end_time" value="{{ v.end_time or '' }}"></div>
+    <div><label>or Total time (h:mm)</label><input name="total" value="{{ v.total or '' }}" placeholder="1:30"><div class="muted" style="font-size:12px">Leave blank to work it out from start and end.</div></div>
+  </div>
+  <label style="margin-top:8px">Notes</label><input name="notes" value="{{ v.notes or '' }}">
+  <p><button class="primary">Add time entry</button> <a href="{{ backurl }}">Cancel</a></p>
+</form>
+{% else %}<div class="card"><p>Time is recorded on a task, and there are no tasks in your open projects yet. <a href="/projects">Open a project</a> and add one first.</p></div>{% endif %}
+{% endblock %}
