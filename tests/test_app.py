@@ -157,6 +157,12 @@ def test_new_entry_form_needs_start_end_and_total(client):
         assert b'<option value="2" selected>' in page
     assert saved() == []
 
+    # the task page's "Add time manually" follows the same rules
+    assert b'data-all-times' in client.get("/tasks/2").data and b'name="all_times" value="1"' in client.get("/tasks/2").data
+    page = client.post("/entries/new", data={"task_id": "2", "all_times": "1", "total": "1:00", "back": "/tasks/2"}).data
+    assert b"Enter a start time" in page and b'name="back" value="/tasks/2"' in page
+    assert saved() == []
+
     for times in ({"start_time": "09:00", "total": "1:30"}, {"start_time": "09:00", "end_time": "10:30"},
                   {"start_time": "09:00", "end_time": "10:30", "total": "1:30"}, {"start_time": "23:30", "total": "1.5"},
                   {"start_time": "09:00", "end_time": "09:05", "total": "0.075"}):
