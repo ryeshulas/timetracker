@@ -516,11 +516,10 @@ def create_app():
     @app.route("/settings/test-alert", methods=["POST"])
     def settings_test_alert():
         try:
-            devices = alerts.send_test()
-            flash("Pushover accepted the test alert. " + (
-                f"Devices on your Pushover account: {', '.join(devices)}. If it doesn't arrive, check the Pushover app "
-                "on that device." if devices else "If it doesn't arrive, check that your phone is listed under "
-                "Your Devices at pushover.net."), "ok")
+            details = alerts.send_test()
+            flash("Pushover accepted the test alert. If it doesn't arrive, the lines below say what Pushover answered.", "ok")
+            for line in details:
+                flash(line, "ok")
         except alerts.AlertError as e:
             flash(f"Test alert failed: {e}", "err")
         return redirect(url_for("settings_page") + "#alerts")
