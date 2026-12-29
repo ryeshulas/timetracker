@@ -14,7 +14,7 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import attachments, backups, billpay, importer, invoicing, mailer, recurrence, timers
+from . import alerts, attachments, backups, billpay, importer, invoicing, mailer, recurrence, timers
 from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
 from .exports import to_pdf, to_xlsx
 from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
@@ -116,7 +116,13 @@ def create_app():
             return
         last_run["t"] = time.time()
         recurrence.run()
-        made = invoicing.run_auto_invoices()
+        try:
+            made = invoicing.run_auto_invoices()
+        except Exception as e:
+            get_db().rollback()  # drop the half-made invoice before saving the alert
+            alerts.add(f"auto-failed:{today()}", "Automatic invoice failed",
+                       f"An automatic invoice couldn't be created: {e or type(e).__name__}")
+            raise
         if made:
             flash(f"{len(made)} invoice(s) were created automatically and are waiting for your review.", "ok")
         _billpay_tick()
@@ -184,7 +190,7 @@ def create_app():
         return back(url_for("dashboard"))
 
     def start_background():
-        """Background jobs that must run even when nobody has the app open (nightly backup).
+        """Background jobs that must run even when nobody has the app open (nightly backup, phone alerts).
         Called once by wsgi.py / run.py, not by tests."""
         import threading
 
@@ -199,6 +205,14 @@ def create_app():
                             auto_reminders()
                 except Exception as e:  # noqa: BLE001 - recorded in settings; shown in the app
                     app.logger.warning("Backup failed: %s", e)
+                try:
+                    with app.app_context():
+                        if alerts.configured():
+                            if 8 <= datetime.now().hour < 18:  # don't buzz the phone at midnight on a billing date
+                                alerts.check_invoices()
+                            alerts.flush()
+                except Exception as e:  # noqa: BLE001 - the next round tries again
+                    app.logger.warning("Phone alerts failed: %s", e)
                 time.sleep(300)
         threading.Thread(target=loop, daemon=True, name="nightly-backup").start()
     app.start_background = start_background
@@ -410,6 +424,7 @@ def create_app():
                                state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
                                check=entry_check(), notices=billpay.pending(), bk=backups.status(),
+                               alert_error=settings().get("pushover_last_error") if alerts.configured() else None,
                                open_invoices=q("""SELECT i.id, i.number, c.name AS client_name FROM invoices i
                                                   LEFT JOIN clients c ON c.id = i.client_id
                                                   WHERE i.status IN ('created','sent') ORDER BY i.invoice_date"""),
@@ -484,7 +499,17 @@ def create_app():
         return render_template("settings.html", s=settings(), mail=mailer.config(), mail_ok=mailer.configured(),
                                notices=billpay.recent(), bk_folders=backups.candidates(), bk_folder=str(backups.folder()),
                                bk=backups.status(), bk_files=backups.existing()[:10], nas_root=str(backups.NAS_ROOT),
-                               nas_ok=backups.NAS_ROOT.is_dir())
+                               nas_ok=backups.NAS_ROOT.is_dir(), alerts_ok=alerts.configured(),
+                               alerts_sent=q("SELECT * FROM alerts WHERE sent_at IS NOT NULL ORDER BY id DESC LIMIT 5"))
+
+    @app.route("/settings/test-alert", methods=["POST"])
+    def settings_test_alert():
+        try:
+            alerts.send_test()
+            flash("Test alert sent. It should be on your phone in a few seconds.", "ok")
+        except alerts.AlertError as e:
+            flash(f"Test alert failed: {e}", "err")
+        return redirect(url_for("settings_page") + "#alerts")
 
     @app.route("/settings/test-email", methods=["POST"])
     def settings_test_email():
@@ -1281,9 +1306,7 @@ def create_app():
                                number=invoicing.next_invoice_number(pid) if pid else "")
 
     def _incomplete_text(err):
-        lines = [f"- {short_date(e['entry_date']) or 'No date'}, {e['task_name'] or 'no task name'}: "
-                 f"missing {', '.join(e['missing'])}" for e in err.entries]
-        return "\n".join([str(err), "", *lines])
+        return "\n".join([str(err), "", *(invoicing.entry_line(e) for e in err.entries)])
 
     def _quick_ranges():
         t = today()
@@ -1420,12 +1443,17 @@ def create_app():
             _, client, project, t = _invoice_bundle(inv["id"])
             v = _default_email(inv, client, project, t, "reminder")
             if not v["to"]:
+                alerts.add(f"reminder-no-address:{inv['id']}", f"Invoice {inv['number']}: reminder not sent",
+                           f"Invoice {inv['number']} is overdue, but its client has no email address to send the "
+                           "payment reminder to.")
                 continue
             try:
                 _deliver(inv["id"], v, "reminder-auto")
                 done.append(inv["number"])
             except RuntimeError as e:
                 app.logger.warning("Automatic reminder for %s failed: %s", inv["number"], e)
+                alerts.add(f"reminder-failed:{inv['id']}:{today()}", f"Invoice {inv['number']}: reminder not sent",
+                           f"The payment reminder for invoice {inv['number']} couldn't be emailed. {e}")
         return done
     app.auto_reminders = auto_reminders
 
