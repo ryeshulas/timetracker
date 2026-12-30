@@ -1366,3 +1366,80 @@ def test_background_and_page_view_dont_make_the_same_invoice_twice(client, monke
     for th in threads:
         th.join()
     assert len(made) == 1
+
+
+def _invoice(c, n, day):
+    c.post("/entries/new", data={"task_id": "1", "entry_date": day, "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
+    c.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": [str(n)], "invoice_date": day})
+
+
+def test_dashboard_billing_tab(client, monkeypatch):
+    make_project(client)
+    assert "No invoices yet." in client.get("/?project=1&view=billing").data.decode()
+    monkeypatch.setattr(invoicing, "today", lambda: date(2026, 12, 7))
+    for n in range(1, 5):
+        _invoice(client, n, f"2026-12-0{n}")  # $300 each
+    client.post("/invoices/1/status", data={"status": "sent"})
+    client.post("/invoices/1/status", data={"status": "paid", "paid_date": "2026-12-20", "paid_amount": "250"})
+    client.post("/invoices/2/status", data={"status": "sent"})
+    client.post("/invoices/3/status", data={"status": "cancelled"})
+    page = client.get("/?project=1&view=billing").data.decode()
+    assert ">Billing</a>" in page
+    table = page[page.index("<th>Date sent</th>"):]
+    row = {i: table[table.index(f'href="/invoices/{i}"'):].split("</tr>")[0] for i in range(1, 5)}
+    assert all(x in row[1] for x in ("12/07/2026", "$300.00", ">paid<", "12/20/2026", "$250.00"))
+    assert "12/07/2026" in row[2] and ">sent<" in row[2]
+    assert ">cancelled<" in row[3] and "not recorded" in row[3]
+    assert "not sent yet" in row[4]
+    foot = table.split("<tfoot>")[1].split("</tfoot>")[0]
+    assert "Total (3)" in foot and "$900.00" in foot and "$250.00" in foot  # the cancelled one isn't counted
+
+
+def test_sent_date_is_kept_cleared_and_editable(client, monkeypatch):
+    make_project(client)
+    _invoice(client, 1, "2026-12-01")
+
+    def sent():
+        with client.app.app_context():
+            from timetracker.db import q
+            return q("SELECT sent_date FROM invoices WHERE id = 1", one=True)[0]
+
+    def mark(status, day):
+        monkeypatch.setattr(invoicing, "today", lambda: date(2026, 12, day))
+        client.post("/invoices/1/status", data={"status": status})
+
+    mark("sent", 5)
+    mark("sent", 6)
+    mark("paid", 8)
+    mark("sent", 9)  # payment undone: the original send date stays
+    assert sent() == "2026-12-05"
+    mark("created", 9)
+    assert sent() is None
+    mark("sent", 10)
+    assert sent() == "2026-12-10"
+    assert 'name="sent_date"' in client.get("/invoices/1?edit=1").data.decode()
+    client.post("/invoices/1/edit", data={"number": "010", "sent_date": "2026-12-03"})
+    assert sent() == "2026-12-03"
+    client.post("/invoices/1/edit", data={"number": "010"})  # a form without the field leaves it alone
+    assert sent() == "2026-12-03"
+
+
+def test_sent_date_filled_from_email_log_on_upgrade(tmp_path):
+    import sqlite3
+    from timetracker.db import init_db
+    db = tmp_path / "old.db"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    conn.execute("ALTER TABLE invoices DROP COLUMN sent_date")
+    conn.executemany("INSERT INTO invoices(id, number, invoice_date, status) VALUES (?, ?, '2026-12-01', ?)",
+                     [(1, "001", "paid"), (2, "002", "sent"), (3, "003", "created")])
+    conn.executemany("INSERT INTO email_log(invoice_id, sent_at, subject, ok, kind) VALUES (?, ?, ?, ?, ?)", [
+        (1, "2026-12-02 12:00:00", "[Test] Invoice 001", 1, None),
+        (1, "2026-12-03 12:00:00", "Invoice 001", 0, "invoice"),
+        (1, "2026-12-04 12:00:00", "Invoice 001", 1, "invoice"),
+        (1, "2026-12-20 12:00:00", "Reminder", 1, "reminder"),
+        (3, "2026-12-04 12:00:00", "Invoice 003", 1, "invoice")])
+    conn.commit()
+    init_db(db)
+    init_db(db)
+    assert [r[0] for r in conn.execute("SELECT sent_date FROM invoices ORDER BY id")] == ["2026-12-04", None, None]

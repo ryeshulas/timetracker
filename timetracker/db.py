@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     auto_generated INTEGER DEFAULT 0,
     period_label TEXT,              -- e.g. "Services for November 2026"
     terms TEXT,                     -- payment terms copied from the client when created
+    sent_date TEXT,                 -- day it was marked sent; blank if not known
     paid_date TEXT,
     paid_amount REAL,
     payment_method TEXT,
@@ -295,7 +296,18 @@ MIGRATIONS = [
     ("tasks", "completed_at", "TEXT"),
     ("expenses", "category", "TEXT"),
     ("email_log", "kind", "TEXT"),
+    ("invoices", "sent_date", "TEXT"),
 ]
+
+# Run once, right after the column is added, to fill it in for existing records.
+BACKFILLS = {
+    # the first time the invoice was emailed to the client (test copies have no kind and a [Test] subject)
+    ("invoices", "sent_date"): """
+        UPDATE invoices SET sent_date = (
+            SELECT date(MIN(m.sent_at), 'localtime') FROM email_log m WHERE m.invoice_id = invoices.id AND m.ok = 1
+            AND (m.kind = 'invoice' OR (m.kind IS NULL AND COALESCE(m.subject, '') NOT LIKE '[Test]%')))
+        WHERE status != 'created'""",
+}
 
 
 def init_db(path=None):
@@ -305,6 +317,8 @@ def init_db(path=None):
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if col not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+            if (table, col) in BACKFILLS:
+                conn.execute(BACKFILLS[table, col])
     conn.executescript(TRIGGERS)
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))

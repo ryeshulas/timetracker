@@ -292,7 +292,12 @@ def delete_invoice(invoice_id):
 def set_status(invoice_id, status, paid_date=None, paid_amount=None, method=None):
     if status not in INVOICE_STATUSES:
         return
+    before = q("SELECT status FROM invoices WHERE id = ?", (invoice_id,), one=True)
     ex("UPDATE invoices SET status = ? WHERE id = ?", (status, invoice_id))
+    if status == "created":
+        ex("UPDATE invoices SET sent_date = NULL WHERE id = ?", (invoice_id,))  # not sent after all
+    if status == "sent" and before and before["status"] == "created":
+        ex("UPDATE invoices SET sent_date = ? WHERE id = ?", (today().isoformat(), invoice_id))
     if status == "paid":
         inv = q("SELECT paid_date, paid_amount FROM invoices WHERE id = ?", (invoice_id,), one=True)
         ex("UPDATE invoices SET paid_date = ?, paid_amount = ?, payment_method = COALESCE(?, payment_method) WHERE id = ?",
