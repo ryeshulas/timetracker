@@ -1,0 +1,16 @@
+{# expects: billing (from _billing_rows) #}
+<table>
+<thead><tr><th>Invoice #</th><th>Date sent</th><th class="num">Total billed</th><th>Status</th><th>Date paid</th><th class="num">Amount paid</th></tr></thead>
+<tbody>
+{% for r in billing.rows %}<tr>
+  <td><a href="/invoices/{{ r.id }}"><b>{{ r.number }}</b></a></td>
+  <td>{% if r.sent %}{{ r.sent|shortdate }}{% elif r.status == 'created' %}<span class="muted">not sent yet</span>{% else %}<a class="muted" href="/invoices/{{ r.id }}?edit=1" title="The app has no send date for this invoice. Click to add it.">not recorded</a>{% endif %}</td>
+  <td class="num">{{ r.total|money }}</td>
+  <td><span class="badge {{ r.status }}">{{ r.status }}</span></td>
+  <td>{{ r.paid_date|shortdate }}</td>
+  <td class="num">{% if r.paid is not none %}{{ r.paid|money }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No invoices yet.</td></tr>{% endfor %}
+</tbody>
+{% if billing.rows %}<tfoot><tr><td colspan="2">Total ({{ billing.count }})</td><td class="num">{{ billing.total|money }}</td><td colspan="2"></td><td class="num">{{ billing.paid|money }}</td></tr></tfoot>{% endif %}
+</table>
+{% if billing.cancelled %}<p class="muted" style="font-size:12px;margin-top:8px">Cancelled invoices aren't counted in the total.</p>{% endif %}

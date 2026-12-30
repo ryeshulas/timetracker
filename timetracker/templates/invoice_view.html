@@ -36,6 +36,7 @@
     <div style="width:140px"><label>Invoice #</label><input name="number" value="{{ inv.number }}"></div>
     <div style="width:170px"><label>Date</label><input type="date" name="invoice_date" value="{{ inv.invoice_date }}"></div>
     <div style="width:170px"><label>Due date</label><input type="date" name="due_date" value="{{ inv.due_date or '' }}"></div>
+    {% if inv.status != 'created' %}<div style="width:170px"><label>Date sent</label><input type="date" name="sent_date" value="{{ inv.sent_date or '' }}"></div>{% endif %}
     <div class="field"><label>Billing period line</label><input name="period_label" value="{{ inv.period_label or '' }}" placeholder="Services for November 2026"></div>
   </div>
   <table style="margin-top:12px"><thead><tr><th>Type</th><th>Description</th><th style="width:100px">Qty (hours)</th><th style="width:120px">Unit price</th><th class="num">Amount</th><th>Remove</th></tr></thead>

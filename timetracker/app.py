@@ -397,6 +397,21 @@ def create_app():
                         "overdue": bool(i["due_date"] and i["due_date"] < today().isoformat()), "due": i["due_date"]})
         return out
 
+    def _billing_rows(pid):
+        """Every invoice of a project for the dashboard's Billing tab, newest first, with the totals under it.
+
+        Cancelled invoices are listed but not added to the totals.
+        """
+        rows = []
+        for i in q("SELECT * FROM invoices WHERE project_id = ? ORDER BY invoice_date DESC, id DESC", (pid,)):
+            total, paid = invoicing.totals(i["id"])["total"], i["status"] == "paid"
+            rows.append({"id": i["id"], "number": i["number"], "status": i["status"], "sent": i["sent_date"], "total": total,
+                         "paid_date": i["paid_date"] if paid else None,
+                         "paid": (i["paid_amount"] if i["paid_amount"] is not None else total) if paid else None})
+        counted = [r for r in rows if r["status"] != "cancelled"]
+        return {"rows": rows, "count": len(counted), "cancelled": len(rows) - len(counted),
+                "total": round(sum(r["total"] for r in counted), 2), "paid": round(sum(r["paid"] or 0 for r in counted), 2)}
+
     def _project_summary(projects):
         """What each project card on the dashboard shows: unbilled time, expenses, unpaid invoices, projection."""
         summary = []
@@ -428,12 +443,14 @@ def create_app():
         state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
         board = board_tasks(pid) if (view == "board" and pid) else None
         tasks = task_rows(pid, request.args.get("hide_done") == "1") if (view == "tasks" and pid) else None
+        billing = _billing_rows(pid) if (view == "billing" and pid) else None
         entries = None
         if view == "entries":
             sql, args = _entry_sql({"project_id": pid, "state": state})
             entries = q(sql, args)
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
-                               state=state, board=board, entries=entries, tasks=tasks, review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
+                               state=state, board=board, entries=entries, tasks=tasks, billing=billing,
+                               review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
                                check=entry_check(), notices=billpay.pending(), bk=backups.status(),
                                alert_error=settings().get("pushover_last_error") if alerts.configured() else None,
@@ -1516,6 +1533,8 @@ def create_app():
         db.execute("UPDATE invoices SET number=?, invoice_date=?, due_date=?, period_label=?, terms=?, notes=? WHERE id=?",
                    (form("number", inv["number"]), form("invoice_date", inv["invoice_date"]), form("due_date"),
                     form("period_label"), form("terms"), form("notes"), iid))
+        if "sent_date" in request.form:
+            db.execute("UPDATE invoices SET sent_date = ? WHERE id = ?", (form("sent_date") or None, iid))
         ids = request.form.getlist("line_id")
         descs = request.form.getlist("line_desc")
         qtys = request.form.getlist("line_qty")
