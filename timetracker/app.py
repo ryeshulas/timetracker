@@ -439,6 +439,8 @@ def create_app():
         projects = project_list(open_only=True)
         summary = _project_summary(projects)
         view = request.args.get("view", "board")
+        if view not in ("board", "tasks", "entries", "billing"):
+            view = "board"  # e.g. a bookmark of the old Hide tab
         pid = request.args.get("project", type=int) or (projects[0]["id"] if projects else None)
         state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
         board = board_tasks(pid) if (view == "board" and pid) else None

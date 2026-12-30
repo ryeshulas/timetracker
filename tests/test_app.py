@@ -563,6 +563,10 @@ def test_files_filters_totals_and_preview(client):
     assert "Weekly Meetings" in client.get("/?project=1&view=tasks").data.decode().split("ftabs sub")[1]
     assert 'href="/entries/2?' not in client.get("/?project=1&view=entries&hide_billed=1").data.decode()
     assert 'href="/entries/2?' in client.get("/?project=1&view=entries").data.decode()
+    # the dashboard has no Hide tab, and an old bookmark of it opens the board
+    old = client.get("/?project=1&view=none").data.decode()
+    assert ">Hide</a>" not in old
+    assert '<a class="on" href="?project=1&amp;view=board">Kanban board</a>' in old
     # monthly totals on the report
     assert "Monthly totals, all clients" in client.get("/reports?year=2026").data.decode()
     rep = client.get("/reports?year=2026&format=csv").data.decode()
