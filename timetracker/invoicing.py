@@ -7,7 +7,10 @@ from .db import ex, get_db, q, settings
 from .util import add_months, parse_date, short_date, today
 
 CYCLES = {"hourly": "Hourly", "monthly": "Monthly", "yearly": "Yearly", "adhoc": "Ad hoc"}
-INVOICE_STATUSES = ["created", "sent", "paid", "cancelled"]
+INVOICE_STATUSES = ["created", "sent", "received", "payment initiated", "paid", "cancelled"]
+OUTSTANDING = ("sent", "received", "payment initiated")  # with the client, not paid yet
+OUTSTANDING_SQL = "('sent', 'received', 'payment initiated')"
+CHASE_SQL = "('sent', 'received')"  # overdue and reminders: once a payment is on its way there is nothing to chase
 
 
 UNBILLED = "e.invoice_id IS NULL AND e.imported_state IS NULL"
@@ -375,4 +378,4 @@ def awaiting_review():
 def overdue():
     return q("""SELECT i.*, c.name AS client_name, COALESCE(p.is_test, 0) AS is_test FROM invoices i
                 LEFT JOIN clients c ON c.id = i.client_id LEFT JOIN projects p ON p.id = i.project_id
-                WHERE i.status = 'sent' AND i.due_date < ? ORDER BY i.due_date""", (today().isoformat(),))
+                WHERE i.status IN """ + CHASE_SQL + """ AND i.due_date < ? ORDER BY i.due_date""", (today().isoformat(),))

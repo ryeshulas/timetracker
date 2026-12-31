@@ -1,17 +1,19 @@
-"""Mark invoices paid from BILL (bill.com) payment emails in your Gmail.
+"""Update invoice statuses from BILL (bill.com) emails in your Gmail.
 
-When a client pays you through BILL, BILL emails you a notice such as
-"Your payment from <Client> is on its way!" (or a deposit notice) listing each
-invoice number with the amount paid. This module reads those notices from your
-mailbox over IMAP, using the same SMTP_USER / SMTP_PASSWORD app password used for
-sending, and matches them to your invoices:
+When a client pays you through BILL, BILL emails you as an invoice moves along: when the invoice
+is received ("<Client> received your invoice #010"), when a payment is initiated ("<Client> sent you a
+payment arriving Dec 30") and when it is deposited ("Your payment from <Client> will be deposited today"). This module reads those emails from your mailbox over IMAP, using the same
+SMTP_USER / SMTP_PASSWORD app password used for sending, and matches them to your invoices:
 
-* invoice number found AND that invoice's total found  -> marked Paid automatically
+* the kind of email decides the status: Received, Payment Initiated or Paid
+* invoice number found AND that invoice's total found  -> the status is set automatically
 * anything less certain                               -> listed on the dashboard to confirm
 
-Each email is handled once (tracked by its Message-ID). Nothing is changed in the mailbox.
+A status only moves forward: an older email never undoes a later status. Each email is handled
+once (tracked by its Message-ID). Nothing is changed in the mailbox.
 """
 import email
+import hashlib
 import html
 import imaplib
 import os
@@ -61,9 +63,9 @@ def _header(msg, name):
 
 
 def amounts_in(text):
-    """All dollar amounts in the text, e.g. '$1,474.99' -> 1474.99."""
+    """All dollar amounts in the text, e.g. '$1,474.99' or 'USD 1474.99' -> 1474.99."""
     out = []
-    for m in re.finditer(r"\$\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)", text):
+    for m in re.finditer(r"(?:\$|\bUSD)\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)", text):
         try:
             out.append(round(float(m.group(1).replace(",", "")), 2))
         except ValueError:
@@ -86,75 +88,107 @@ def _number_in(number, text):
 
 
 def payer_in(subject, text):
-    m = re.search(r"payment from (.+?) (?:is on its way|has been|was)", subject + "\n" + text, re.I)
+    m = (re.search(r"^(.+?) (?:received your invoice|sent you a payment)", subject, re.I) or
+         re.search(r"payment from (.+?) (?:is on its way|has been|was|will be)", subject + "\n" + text, re.I))
     return m.group(1).strip() if m else ""
 
 
-def match(text, subject):
-    """Decide what a notice pays. Returns (status, invoice_row_or_None, amount, detail)."""
+RECEIVED = re.compile(r"\breceived\s+(?:(?:your|an|a|the|new)\s+)*(?:invoice|bill)\b|"
+                      r"\b(?:invoice|bill)\b(?!\.com).{0,80}\b(?:received|delivered)\b", re.I)
+INITIATED = re.compile(r"sent you a payment|on (?:its|the) way|initiated|scheduled|being processed", re.I)
+DEPOSITED = re.compile(r"deposited|deposit (?:is )?complete|payment (?:was |has been )?(?:received|completed?)", re.I)
+RANK = {"created": 0, "sent": 1, "received": 2, "payment initiated": 3, "paid": 4}
+
+
+def classify(subject, text):
+    """Which invoice status an email reports: (status, sure), or (None, False) if it reports none.
+
+    The subject decides when it can, since the body of one kind of email often mentions the others.
+    """
+    if INITIATED.search(subject):
+        return "payment initiated", True
+    if DEPOSITED.search(subject):
+        return "paid", True
+    if RECEIVED.search(subject):
+        return "received", True
+    if any(w in subject.lower() for w in PAYMENT_WORDS):
+        for pattern, status in ((INITIATED, "payment initiated"), (DEPOSITED, "paid")):
+            if pattern.search(text):
+                return status, True
+        return "paid", False  # about a payment, but not clear which stage
+    return None, False
+
+
+def match(text, subject, kind):
+    """Decide which invoices an email is about. Returns (status, [(invoice, total)], amount, detail).
+
+    status is "matched" when sure, else "review" (with the likeliest invoice, if any).
+    """
     amts = amounts_in(text)
     payer = payer_in(subject, text)
-    open_invs = q("""SELECT i.*, c.name AS client_name FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
-                     WHERE i.status IN ('created', 'sent') ORDER BY i.invoice_date""")
-    sure, maybe = [], []
-    for i in open_invs:
+    sure, maybe, done = [], [], []
+    for i in q("""SELECT i.*, c.name AS client_name FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
+                  WHERE i.status != 'cancelled' ORDER BY i.invoice_date"""):
         total = invoicing.totals(i["id"])["total"]
         num_hit = _number_in(i["number"], text)
         amt_hit = round(total, 2) in amts
         name_hit = bool(payer and i["client_name"] and
                         (payer.lower() in i["client_name"].lower() or i["client_name"].lower() in payer.lower()))
-        if num_hit and amt_hit:
+        if RANK.get(i["status"], 0) >= RANK[kind]:
+            if num_hit and amt_hit:
+                done.append((i, total))
+        elif num_hit and amt_hit:
             sure.append((i, total))
         elif num_hit or (amt_hit and name_hit):
             maybe.append((i, total))
-    if len(sure) == 1:
-        i, total = sure[0]
-        return "matched", i, total, f"Invoice #{i['number']} and ${total:,.2f} found in the email"
-    if len(sure) > 1:
-        # one email can pay several invoices: every invoice with number and amount present is paid
-        return "multi", [s[0] for s in sure], [s[1] for s in sure], "Several invoices paid in one email"
+    if sure:
+        found = ", ".join(f"#{i['number']} (${t:,.2f})" for i, t in sure)
+        return "matched", sure, round(sum(t for _, t in sure), 2), f"Found in the email: {found}"
+    if done:
+        i, total = done[-1]
+        return "matched", [(i, total)], total, f"Invoice #{i['number']} was already marked {i['status']}"
+    amount = max(amts) if amts else None
     if maybe:
-        i, total = maybe[0]
-        return "review", i, (max(amts) if amts else total), "Partly matches: check the invoice number and amount"
-    return "review", None, (max(amts) if amts else None), "No invoice matched this payment"
+        return "review", maybe[:1], amount, "Partly matches: check the invoice number and amount"
+    return "review", [], amount, "No invoice matched this email"
 
 
-def _record(message_id, received, subject, payer, amount, invoice_id, status, detail):
-    ex("""INSERT OR IGNORE INTO payment_notices(message_id, received_at, subject, payer, amount, invoice_id, status, detail)
-          VALUES (?,?,?,?,?,?,?,?)""", (message_id, received, subject, payer, amount, invoice_id, status, detail))
+def _record(message_id, received, subject, payer, amount, invoice_id, status, detail, kind):
+    ex("""INSERT OR IGNORE INTO payment_notices(message_id, received_at, subject, payer, amount, invoice_id, status, detail, kind)
+          VALUES (?,?,?,?,?,?,?,?,?)""", (message_id, received, subject, payer, amount, invoice_id, status, detail, kind))
 
 
 def handle_message(raw):
-    """Process one raw email. Returns a short result string, or None if it isn't a payment notice."""
+    """Process one raw email. Returns a short result string, or None if there is nothing to report."""
     msg = email.message_from_bytes(raw)
-    mid = (msg.get("Message-ID") or "").strip() or f"nomid:{hash(raw)}"
+    mid = (msg.get("Message-ID") or "").strip() or "nomid:" + hashlib.sha256(raw).hexdigest()
     if q("SELECT 1 FROM payment_notices WHERE message_id = ?", (mid,), one=True):
         return None
-    subject = _header(msg, "Subject")
-    sender = _header(msg, "From")
-    if SENDER_FILTER.lower() not in sender.lower():
+    subject = " ".join(_header(msg, "Subject").split())
+    if SENDER_FILTER.lower() not in _header(msg, "From").lower():
         return None
     text = _text(msg)
-    if not any(w in subject.lower() for w in PAYMENT_WORDS) or not amounts_in(text):
+    kind, clear = classify(subject, text)
+    if not kind or not amounts_in(text):
         return None
     try:
         received = parsedate_to_datetime(msg.get("Date")).astimezone().date().isoformat()
     except Exception:  # noqa: BLE001
         received = today().isoformat()
-    payer = payer_in(subject, text)
-    status, inv, amount, detail = match(text, subject)
-    if status == "matched":
-        invoicing.set_status(inv["id"], "paid", paid_date=received, paid_amount=amount, method="BILL")
-        _record(mid, received, subject, payer, amount, inv["id"], "matched", detail)
-        return f"#{inv['number']} paid"
-    if status == "multi":
-        for i, a in zip(inv, amount):
-            invoicing.set_status(i["id"], "paid", paid_date=received, paid_amount=a, method="BILL")
-        _record(mid, received, subject, payer, sum(amount), inv[0]["id"], "matched",
-                "Paid invoices " + ", ".join("#" + i["number"] for i in inv))
-        return "paid " + ", ".join("#" + i["number"] for i in inv)
-    _record(mid, received, subject, payer, amount, inv["id"] if inv else None, "review", detail)
-    return "needs review"
+    status, found, amount, detail = match(subject + "\n" + text, subject, kind)
+    if status == "matched" and not clear:
+        status, detail = "review", "Not clear if this payment is initiated or deposited"
+    _record(mid, received, subject, payer_in(subject, text), amount, found[0][0]["id"] if found else None,
+            status, detail, kind)
+    if status == "review":
+        return "needs review"
+    moved = [(i, t) for i, t in found if RANK.get(i["status"], 0) < RANK[kind]]
+    for i, total in moved:
+        if kind == "paid":
+            invoicing.set_status(i["id"], "paid", paid_date=received, paid_amount=total, method="BILL")
+        else:
+            invoicing.set_status(i["id"], kind)
+    return ", ".join(f"#{i['number']} {kind}" for i, _ in moved) or None
 
 
 def fetch(days=45):

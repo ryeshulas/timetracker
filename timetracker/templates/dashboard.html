@@ -8,15 +8,16 @@
 {% if bk.error or (bk.stale and bk.last_ok) %}<div class="card" style="border-color:#f1c3bd;background:#fdf3f2"><b>Backups need attention.</b>
   {% if bk.error %}Last attempt failed: {{ bk.error }}{% else %}The last good backup was {{ bk.last_ok }}.{% endif %} <a href="/settings#backup">Backup settings</a></div>{% endif %}
 {% if alert_error %}<div class="card" style="border-color:#f1c3bd;background:#fdf3f2"><b>Phone alerts aren't going out.</b> {{ alert_error }} <a href="/settings#alerts">Phone alert settings</a></div>{% endif %}
-{% if notices %}<div class="card" style="border-color:#7fb5d5"><b>BILL payments to confirm</b>
-  <div class="muted" style="font-size:12px">These payment emails didn't match an invoice exactly. Pick the invoice and confirm, or dismiss.</div>
+{% if notices %}<div class="card" style="border-color:#7fb5d5"><b>BILL emails to confirm</b>
+  <div class="muted" style="font-size:12px">These emails didn't match an invoice exactly. Pick the invoice and its new status, or dismiss.</div>
   {% for n in notices %}<form method="post" action="/billpay/{{ n.id }}/confirm" class="row" style="margin-top:8px;align-items:center">
     <input type="hidden" name="back" value="/">
     <div class="field" style="flex:2"><div>{{ n.subject }}</div><div class="muted" style="font-size:12px">{{ n.received_at|shortdate }}{% if n.payer %} · {{ n.payer }}{% endif %} · {{ n.detail }}</div></div>
-    <div style="width:130px"><input type="number" step="0.01" name="amount" value="{{ n.amount if n.amount is not none else '' }}" title="Amount paid"></div>
+    <div style="width:130px"><input type="number" step="0.01" name="amount" value="{{ n.amount if n.amount is not none else '' }}" title="Amount (saved when the status is Paid)"></div>
+    <div style="width:170px"><select name="status" title="New invoice status">{% for v in ('received', 'payment initiated', 'paid') %}<option value="{{ v }}" {{ 'selected' if v == (n.kind or 'paid') }}>{{ v|title }}</option>{% endfor %}</select></div>
     <div style="width:220px"><select name="invoice_id"><option value="">Pick invoice…</option>{% for i in open_invoices %}<option value="{{ i.id }}" {{ 'selected' if i.id == n.invoice_id }}>#{{ i.number }} · {{ i.client_name or '' }}</option>{% endfor %}</select></div>
-    <button class="primary">Mark paid</button>
-    <button formaction="/billpay/{{ n.id }}/dismiss" title="Not a payment for any of these invoices">Dismiss</button>
+    <button class="primary">Confirm</button>
+    <button formaction="/billpay/{{ n.id }}/dismiss" title="Not about any of these invoices">Dismiss</button>
   </form>{% endfor %}</div>{% endif %}
 {% if review or overdue %}
 <div class="grid" style="margin-bottom:4px">
@@ -45,7 +46,7 @@
     <table class="unpaid"><tbody>
     {% for u in s.unpaid %}<tr><td><a href="/invoices/{{ u.id }}" title="Open invoice #{{ u.number }}">{{ u.label }}</a>
       <span class="monthlinks"><a href="/invoices/{{ u.id }}">#{{ u.number }}</a></span>
-      {% if u.overdue %}<span class="badge cancelled" title="Was due {{ u.due|longdate }}">overdue</span>{% else %}<span class="badge sent" title="Due {{ u.due|longdate }}">due {{ u.due|shortdate }}</span>{% endif %}</td>
+      {% if u.overdue %}<span class="badge cancelled" title="Was due {{ u.due|longdate }}">overdue</span>{% elif u.status == 'payment initiated' %}<span class="badge initiated" title="Due {{ u.due|longdate }}">payment initiated</span>{% else %}<span class="badge sent" title="Due {{ u.due|longdate }}">due {{ u.due|shortdate }}</span>{% endif %}</td>
       <td class="num">{{ '%.2f'|format(u.hrs) }} h</td><td class="num">{{ u.total|money }}</td></tr>{% endfor %}
     {% if s.unpaid|length > 1 %}<tr><td><b>Total owed</b></td><td></td><td class="num"><b>{{ s.unpaid|sum(attribute='total')|money }}</b></td></tr>{% endif %}
     </tbody></table>{% endif %}

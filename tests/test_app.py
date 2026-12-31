@@ -711,7 +711,7 @@ def _bill_email(number, amount, mid, subject=None, date="Tue, 15 Dec 2026 09:30:
     from email.message import EmailMessage
     m = EmailMessage()
     m["From"], m["To"], m["Date"], m["Message-ID"] = sender, "me@mycompany.com", date, mid
-    m["Subject"] = subject or "Your payment from Acme LLC is on its way!"
+    m["Subject"] = subject or "Your payment from Acme LLC will be deposited today"
     m.set_content("Dear Test Person, Acme LLC has paid the invoices below.")
     m.add_alternative(f"""<html><body><p>Dear Test Person,</p><p>Acme LLC has paid the following invoices by ePayment on 12/15/2026.
       Expected delivery: 12/18/2026.</p><table><tr><th>Invoice#</th><th>Due Date</th><th>Amount Due</th><th>Amount Paid</th></tr>
@@ -745,7 +745,7 @@ def test_billpay_matches_payment_emails(client, monkeypatch):
         assert billpay.handle_message(_bill_email("011", "300.00", "<c@x>", sender="someone@else.com")) is None
         assert billpay.handle_message(_bill_email("011", "300.00", "<d@bill>", subject="Update your BILL profile")) is None
     page = client.get("/").data.decode()
-    assert "BILL payments to confirm" in page and "#011" in page
+    assert "BILL emails to confirm" in page and "#011" in page
     with client.app.app_context():
         from timetracker.db import q
         nid = q("SELECT id FROM payment_notices WHERE status = 'review'", one=True)[0]
@@ -755,7 +755,90 @@ def test_billpay_matches_payment_emails(client, monkeypatch):
         from timetracker.db import q
         i = q("SELECT * FROM invoices WHERE number = '011'", one=True)
         assert (i["status"], i["paid_amount"], i["payment_method"]) == ("paid", 250.0, "BILL")
-    assert "BILL payments to confirm" not in client.get("/").data.decode()
+    assert "BILL emails to confirm" not in client.get("/").data.decode()
+
+
+def _bill_real(kind, number="010", mid=None):
+    """BILL's three emails about an invoice, worded and laid out like the real ones (December 2026)."""
+    from email.message import EmailMessage
+    subject, plain, htm = {
+        "received": (f"Acme on Security -  VyFi, LLC received your invoice #{number}",
+                     "Acme on Security - VyFi, LLC received your invoice for $300.00\nWe'll let you know when payment is on the "
+                     f"way.\nAmount Invoice Due date *$300.00* {number} ( https://1m7c.app.link/dFq?url=x ) *Jan 4, 2027*",
+                     f"<td>$300.00</td><td><a href='https://x'>{number}</a></td><td>Jan 4, 2027</td>"),
+        "initiated": ("Acme on Security -  VyFi, LLC sent you a payment arriving Dec 30",
+                      "", "<p>Acme on Security - VyFi, LLC initiated a payment of</p><h1>$300.00</h1><b>Payment initiated</b>"
+                      "<p>Funds verified</p><p>Payment deposited</p><p>By Wednesday, Dec 30, 2026 via Standard ACH</p>"
+                      f"<p>Invoice</p><p>{number}</p><p>Memo</p><p>Inv {number}</p>"),
+        "deposited": ("Your payment from Acme on Security -  VyFi, LLC will be deposited today",
+                      f"You'll have money in your account today!\nMemo: Inv {number}\nDeposit date: 12/30/26\nAmount: USD 300.00",
+                      f"<div>Memo: Inv {number}</div><div>Deposit date: 12/30/26</div><div>Amount:\n   USD\n   300.00</div>"),
+    }[kind]
+    m = EmailMessage()
+    m["From"], m["Subject"], m["Message-ID"] = "BILL <account-services@inform.bill.com>", subject, mid or f"<{kind}{number}@b>"
+    m["Date"] = {"received": "Tue, 22 Dec 2026", "initiated": "Mon, 28 Dec 2026", "deposited": "Wed, 30 Dec 2026"}[kind] + " 12:00:00 +0000"
+    m.set_content(plain)
+    m.add_alternative(f"<html><body>{htm}</body></html>", subtype="html")
+    return m.as_bytes()
+
+
+def test_bill_emails_move_invoice_through_received_and_payment_initiated(client):
+    from timetracker import billpay
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04",
+                                       "due_date": "2026-12-05"})
+    client.post("/invoices/1/status", data={"status": "sent"})
+
+    def handle(*a, **k):
+        from timetracker.db import q
+        with client.app.app_context():
+            r = billpay.handle_message(_bill_real(*a, **k))
+            return r, dict(q("SELECT * FROM invoices WHERE id = 1", one=True))
+    r, i = handle("received")
+    assert r == "#010 received" and i["status"] == "received" and i["sent_date"]
+    page = client.get("/").data.decode()
+    assert "Overdue invoices" in page and "Invoiced, not paid yet" in page  # received is still unpaid and can be late
+    r, i = handle("initiated")
+    assert r == "#010 payment initiated" and i["status"] == "payment initiated" and i["paid_date"] is None
+    page = client.get("/").data.decode()
+    assert "Overdue invoices" not in page and "Invoiced, not paid yet" in page and "payment initiated" in page
+    # an older kind of email arriving late changes nothing
+    r, i = handle("received", mid="<late@b>")
+    assert r is None and i["status"] == "payment initiated"
+    r, i = handle("deposited")
+    assert r == "#010 paid" and (i["status"], i["paid_date"], i["paid_amount"]) == ("paid", "2026-12-30", 300.0)
+    assert "BILL emails to confirm" not in client.get("/").data.decode()
+
+
+def test_new_statuses_by_hand_and_when_confirming(client):
+    from timetracker import billpay
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
+    for s, label in (("received", "Received"), ("payment initiated", "Payment Initiated")):
+        client.post("/invoices/1/status", data={"status": s})
+        assert f'value="{s}" class="sm primary">{label}<' in client.get("/invoices/1").data.decode()
+        page = client.get("/invoices", query_string={"status": s}).data.decode()
+        assert 'href="/invoices/1"' in page and f'<option value="{s}" selected>{label}</option>' in page
+        assert client.get("/?view=billing").status_code == 200
+    assert 'href="/invoices/1"' not in client.get("/invoices?status=received").data.decode()
+    client.post("/invoices/1/status", data={"status": "sent"})
+    with client.app.app_context():
+        from timetracker.db import q
+        assert billpay.handle_message(_bill_real("initiated", number="999")) == "needs review"
+        nid = q("SELECT id FROM payment_notices", one=True)[0]
+    assert '<option value="payment initiated" selected>' in client.get("/").data.decode()
+    client.post(f"/billpay/{nid}/confirm", data={"invoice_id": "1", "status": "payment initiated", "amount": "300"})
+    with client.app.app_context():
+        from timetracker.db import q
+        i = q("SELECT * FROM invoices", one=True)
+        assert i["status"] == "payment initiated" and i["paid_date"] is None
+
+
+def test_billpay_amounts():
+    from timetracker.billpay import amounts_in
+    assert amounts_in("$1425.00, $1,425.00, USD\n 1425.00 and $5") == [1425.0, 1425.0, 1425.0, 5.0]
 
 
 def test_billpay_fetch_reads_mailbox_without_changing_it(client, monkeypatch):

@@ -19,11 +19,11 @@
     <select name="imported_state"><option value="" {{ 'selected' if not e.imported_state }}>No, bill it here</option>
     <option value="billed" {{ 'selected' if e.imported_state=='billed' }}>Billed elsewhere, not paid yet</option>
     <option value="paid" {{ 'selected' if e.imported_state=='paid' }}>Billed and paid elsewhere</option></select></div>{% endif %}
-  {% if e.invoice_status in ('sent','paid') %}<p><label class="inline"><input type="checkbox" name="confirm_locked" value="1"> I know this entry is on a {{ e.invoice_status }} invoice; change it anyway</label></p>{% endif %}
+  {% if e.invoice_status == 'paid' or e.invoice_status in OUTSTANDING %}<p><label class="inline"><input type="checkbox" name="confirm_locked" value="1"> I know this entry is on a {{ e.invoice_status }} invoice; change it anyway</label></p>{% endif %}
   <p><button class="primary">Save</button> <a href="{{ backurl }}">Cancel</a></p>
 </form>
 <form method="post" class="card" style="max-width:720px"><input type="hidden" name="back" value="{{ backurl }}">
-  {% if e.invoice_status in ('sent','paid') %}<input type="hidden" name="confirm_locked" value="1">{% endif %}
+  {% if e.invoice_status == 'paid' or e.invoice_status in OUTSTANDING %}<input type="hidden" name="confirm_locked" value="1">{% endif %}
   <b>Quick adjust</b> <span class="muted">(currently {{ e.seconds|hm }})</span>
   {% for m in [-60,-30,-15,15,30,60] %}<button class="sm" name="adjust" value="{{ m }}">{{ '+' if m>0 }}{{ m }} min</button>{% endfor %}
 </form>

@@ -2,7 +2,7 @@
 <div class="row noprint" style="justify-content:space-between;align-items:center">
   <h1>Invoice {{ inv.number }} <span class="badge {{ inv.status }}">{{ inv.status }}</span>{% if inv.auto_generated %} <span class="muted" style="font-size:13px">created automatically</span>{% endif %}</h1>
   <div>
-    {% if inv.status == 'sent' and inv.due_date and inv.due_date < today %}<a class="btn danger" href="/invoices/{{ inv.id }}/send?kind=reminder" title="Email a payment reminder with the invoice attached">⏰ Send reminder</a>{% endif %}
+    {% if inv.status in ('sent', 'received') and inv.due_date and inv.due_date < today %}<a class="btn danger" href="/invoices/{{ inv.id }}/send?kind=reminder" title="Email a payment reminder with the invoice attached">⏰ Send reminder</a>{% endif %}
     {% if inv.status != 'cancelled' %}<a class="btn primary" href="/invoices/{{ inv.id }}/send" title="{{ 'Email this invoice from your mailbox' if mail_ok else 'Set up email in Settings first' }}">✉ Send invoice</a>{% endif %}
     <a class="btn" href="/invoices/{{ inv.id }}/print" target="_blank">Print</a>
     <a class="btn" href="/invoices/{{ inv.id }}/pdf?inline=1" target="_blank">View PDF</a>
@@ -13,7 +13,7 @@
 </div>
 <div class="card noprint row" style="align-items:center">
   <form method="post" action="/invoices/{{ inv.id }}/status" class="row" style="margin:0;align-items:center">
-    <span>Status:</span>{% for s in INVOICE_STATUSES %}<button name="status" value="{{ s }}" class="sm {{ 'primary' if inv.status==s }}">{{ s|capitalize }}</button>{% endfor %}
+    <span>Status:</span>{% for s in INVOICE_STATUSES %}<button name="status" value="{{ s }}" class="sm {{ 'primary' if inv.status==s }}">{{ s|title }}</button>{% endfor %}
   </form>
   <span class="spacer" style="flex:1"></span>
   <span class="muted" style="font-size:12px">{% if addresses %}Client email goes to: {{ addresses|join(', ') }}{% else %}No group email or contacts are set to receive invoices.{% endif %}</span>
