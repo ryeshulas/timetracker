@@ -1,0 +1,11 @@
+{# expects: overlaps (from overlaps.py), backurl. A warning only: overlapping entries can still be invoiced. #}
+<div class="entrycheck overlap noprint" role="status">
+  <b>Time entries overlap.</b> The same time could be billed twice. This doesn't stop an invoice.
+  {% for o in overlaps[:10] %}<div class="group">
+    <div>{{ o.extra }} (h:mm) more recorded than there was on the clock:</div>
+    <ul>{% for e in o.entries %}<li>{{ e.entry_date|shortdate }} · {{ e.start_time }}–{{ e.end_time }} ({{ e.seconds|hm }}) · {{ e.project_name }} · {{ e.task_name }}{% if e.invoice_id %} · invoice #{{ e.invoice_number }}{% elif e.imported_state %} · {{ e.imported_state }} outside this app{% endif %}
+      <a class="btn sm edit" href="/entries/{{ e.id }}?back={{ backurl|urlencode }}">Edit</a></li>{% endfor %}</ul>
+    <form method="post" action="/entries/overlap-ok"><input type="hidden" name="key" value="{{ o.key }}"><input type="hidden" name="back" value="{{ backurl }}"><button class="sm" title="Stop warning about these entries unless one of them changes">These are right, keep them</button></form>
+  </div>{% endfor %}
+  {% if overlaps|length > 10 %}<div>And {{ overlaps|length - 10 }} more.</div>{% endif %}
+</div>

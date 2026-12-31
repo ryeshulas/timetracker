@@ -66,6 +66,9 @@ The database is kept in `./data`, so updates don't touch your records.
   start time, end time and total time. If one doesn't, the invoice isn't created, and the screens that
   list time entries say in red what is missing. An automatic invoice waits, keeping its billing date,
   and is created once its entries are fixed. Time on non-billable tasks isn't checked.
+- **Overlapping time**: if time entries add up to more time than there was on the clock, a yellow warning lists
+  them so the same time isn't billed twice. It never stops an invoice. **These are right, keep them** dismisses it
+  until one of those entries changes. Pausing one timer to work on another task doesn't count as an overlap.
 - **Expenses** are billed at cost in their own section with a subtotal.
 - **Invoice numbers** run in one sequence per client, zero-padded to 3 digits. A project's
   *starting invoice number* sets where the sequence starts.
@@ -74,6 +77,12 @@ The database is kept in `./data`, so updates don't touch your records.
 - Cancelling or deleting an invoice returns its time and expenses to unbilled. Removing a
   task line while editing does the same for that task's time.
 - Entries on a sent or paid invoice need an extra confirmation to edit.
+
+## Time detail report
+
+At the bottom of an invoice's page, under its time entries, **Time detail report** downloads a PDF or Excel file with
+the date, start, end and total of every entry behind that invoice, by task, with your notes if you tick the box. It is
+for when a client asks about the hours. The app never attaches it to an invoice email.
 
 ## Nightly backups (e.g. to a NAS share)
 
@@ -124,10 +133,13 @@ You get one alert for each of these:
 - An automatic invoice is ready for you to review and send.
 - An automatic invoice on hold because time entries are missing details, or one that failed with an error.
 - An automatic payment reminder that couldn't be emailed, or has no address to go to.
+- A timer that has been running for over 8 hours, or since the day before.
+- The nightly backup failed and none has worked since (once a day while it keeps failing).
+- A BILL email that couldn't be matched to an invoice and waits on the dashboard for you to confirm.
 
-The app looks for these every 5 minutes between 8 AM and 6 PM. Problems you see on screen as they happen, such as an
+The app looks for these every 5 minutes between 8 AM and 6 PM, and for forgotten timers until 10 PM. Problems you see on screen as they happen, such as an
 invoice you create or send yourself, don't also go to your phone. Test projects never send alerts. The keys stay in `.env` and are
-never stored in the database or backups; project, client and task names in an alert do pass through Pushover.
+never stored in the database or backups; project, client and task names, backup errors and BILL email subjects in an alert do pass through Pushover.
 
 ## BILL (bill.com) invoices and payments
 

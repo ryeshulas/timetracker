@@ -11,3 +11,4 @@
   </ul>
   {% if n > 10 %}<div>And {{ n - 10 }} more.</div>{% endif %}
 </div>{% endif %}
+{% if check and check.overlaps %}{% with overlaps=check.overlaps, backurl=check.back %}{% include "_overlaps.html" %}{% endwith %}{% endif %}

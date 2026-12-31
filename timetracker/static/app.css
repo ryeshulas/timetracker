@@ -59,6 +59,10 @@ tfoot td{font-weight:700;background:#fafbfc}
 .entrycheck ul{margin:6px 0 0;padding-left:18px}
 .entrycheck li{margin-top:4px}
 .missing{color:var(--err);font-size:12px;font-weight:600}
+.entrycheck.overlap{background:#fff8e8;border-color:#e6c27a;color:#7a4b00}
+.entrycheck.overlap .group{margin-top:8px}
+.entrycheck.overlap form{margin:6px 0 0}
+.overlapmark{color:#7a4b00;font-size:12px;font-weight:600}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
 .tabs a{padding:8px 14px;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent}
 .tabs a.on{color:var(--accent);border-color:var(--accent);font-weight:600}

@@ -1577,3 +1577,219 @@ def test_dashboard_invoice_tab_previews_this_month(client, monkeypatch):
                                           "fixed_fee": "500", "status": "open"})
     assert "Monthly fee - December 2026" in tab()
     assert client.get("/?project=99&view=invoice").status_code == 404
+
+
+# ------------------------------------------- forgotten timers, failed backups and unmatched BILL emails on the phone
+
+def _run_alerts(client, when):
+    from timetracker import alerts
+    with client.app.app_context():
+        return alerts.run(when)
+
+
+def _start_timer(client, monkeypatch, when, task=1):
+    monkeypatch.setattr(timers, "now", lambda: when)
+    client.post(f"/timer/{task}/start", headers={"X-Requested-With": "fetch"})
+
+
+def test_alert_for_forgotten_timer(client, monkeypatch, pushover):
+    make_project(client)
+    _start_timer(client, monkeypatch, datetime(2026, 12, 1, 13, 0))
+    assert _run_alerts(client, datetime(2026, 12, 1, 20, 59)) == 0
+    assert _run_alerts(client, datetime(2026, 12, 1, 21, 5)) == 1  # evening, over 8 hours
+    assert "New Price Matrix" in pushover.got[0]["title"] and "8:05" in pushover.got[0]["message"]
+    assert _run_alerts(client, datetime(2026, 12, 2, 8, 5)) == 0  # once per run
+
+
+def test_forgotten_overnight_timer_waits_for_morning(client, monkeypatch, pushover):
+    make_project(client)
+    _start_timer(client, monkeypatch, datetime(2026, 12, 1, 17, 0))
+    assert _run_alerts(client, datetime(2026, 12, 2, 3, 0)) == 0
+    assert _run_alerts(client, datetime(2026, 12, 2, 8, 0)) == 1
+
+
+def test_no_timer_alert_when_paused_just_resumed_or_test(client, monkeypatch, pushover):
+    make_project(client)
+    _start_timer(client, monkeypatch, datetime(2026, 12, 1, 8, 0))
+    monkeypatch.setattr(timers, "now", lambda: datetime(2026, 12, 1, 15, 30))
+    client.post("/timer/1/pause", headers={"X-Requested-With": "fetch"})
+    assert _run_alerts(client, datetime(2026, 12, 2, 9, 0)) == 0
+    _start_timer(client, monkeypatch, datetime(2026, 12, 2, 9, 0))
+    assert _run_alerts(client, datetime(2026, 12, 2, 9, 45)) == 0
+    assert _run_alerts(client, datetime(2026, 12, 2, 10, 5)) == 1
+    with client.app.app_context():
+        from timetracker.db import ex
+        ex("UPDATE projects SET is_test = 1")
+        ex("DELETE FROM alerts")
+    assert _run_alerts(client, datetime(2026, 12, 3, 10, 5)) == 0
+
+
+def test_alert_when_nightly_backup_fails(client, tmp_path, monkeypatch, pushover):
+    from timetracker import backups
+    from timetracker.db import ex
+    make_project(client)
+    day = datetime.now().replace(hour=9)
+    with client.app.app_context():
+        ex("INSERT OR REPLACE INTO settings(key, value) VALUES ('backup_dir', ?)", (str(tmp_path / "gone"),))
+        with pytest.raises(RuntimeError):
+            backups.run("manual")
+    assert _run_alerts(client, day) == 0  # its result was on the screen
+    with client.app.app_context():
+        with pytest.raises(RuntimeError):
+            backups.run("nightly")
+    assert _run_alerts(client, day.replace(hour=3)) == 0
+    assert _run_alerts(client, day.replace(hour=19)) == 0
+    assert _run_alerts(client, day) == 1
+    assert _run_alerts(client, day) == 0
+    assert "doesn't exist" in pushover.got[0]["message"] and "Last good backup: none yet" in pushover.got[0]["message"]
+    with client.app.app_context():  # a retry that works before morning needs no alert
+        ex("DELETE FROM alerts")
+        (tmp_path / "gone").mkdir()
+        backups.run("nightly")
+    assert _run_alerts(client, day) == 0
+
+
+def test_alert_only_for_bill_email_that_needs_confirming(client, pushover):
+    from timetracker import billpay
+    make_project(client)
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1"], "invoice_date": "2026-12-04"})
+    day = datetime(2026, 12, 15, 9)
+    with client.app.app_context():
+        assert billpay.handle_message(_bill_email("010", "250.00", "<short@bill>")) == "needs review"
+    assert _run_alerts(client, day) == 1 and _run_alerts(client, day) == 0
+    assert "$250.00" in pushover.got[0]["message"] and "dashboard" in pushover.got[0]["message"]
+    with client.app.app_context():
+        assert billpay.handle_message(_bill_email("010", "300.00", "<ok@bill>")) == "#010 paid"
+    assert _run_alerts(client, day) == 0
+
+
+def test_background_loop_checks_bill_without_a_page_open(client, monkeypatch):
+    import threading
+    from timetracker import billpay, mailer
+    from timetracker.db import ex
+    with client.app.app_context():
+        ex("UPDATE settings SET value = '1' WHERE key = 'billpay_enabled'")
+    monkeypatch.setattr(mailer, "configured", lambda: True)
+    checked = threading.Event()
+    monkeypatch.setattr(billpay, "fetch", checked.set)
+    monkeypatch.setattr("timetracker.app.backups.due", lambda: False)
+    monkeypatch.setattr("timetracker.app.time.sleep", lambda s: threading.Event().wait())  # one round only
+    client.app.start_background()
+    assert checked.wait(10)
+
+
+# -------------------------------------------------------------------------------- overlapping time entries
+
+def _entry(client, start, end, total="", task=1, day="2026-11-03"):
+    client.post("/entries/new", data={"task_id": str(task), "entry_date": day, "start_time": start, "end_time": end,
+                                      "total": total})
+
+
+def _overlaps(client, **scope):
+    from timetracker import overlaps
+    with client.app.app_context():
+        return [[e["id"] for e in o["entries"]] for o in overlaps.find(**scope)]
+
+
+@pytest.mark.parametrize("entries, expected", [
+    ([("09:00", "11:00"), ("10:00", "12:00")], [[1, 2]]),
+    ([("09:00", "11:00"), ("11:00", "12:00")], []),                                  # back to back
+    ([("09:00", "12:00", "2:00"), ("10:00", "11:00")], []),                          # paused for the other task
+    ([("09:00", "12:00", "2:30"), ("10:00", "11:00")], [[1, 2]]),                    # not paused for long enough
+    ([("09:00", "12:00", "2:00"), ("10:00", "11:00"), ("11:00", "12:00")], [[1, 2, 3]]),  # each pair fits, all three don't
+    ([("09:00", "10:00", "2:00"), ("10:00", "11:00")], []),                          # time added by hand, no overlap
+    ([("09:00", "11:00"), ("09:00", "11:00"), ("11:00", "12:00")], [[1, 2]]),        # the third has no part in it
+    ([("", "", "1:00"), ("09:00", "10:00")], []),
+])
+def test_overlap_rules(client, entries, expected):
+    make_project(client)
+    for e in entries:
+        _entry(client, *e)
+    assert [sorted(o) for o in _overlaps(client)] == expected
+
+
+def test_overlap_past_midnight(client):
+    make_project(client)
+    _entry(client, "23:00", "01:00")
+    _entry(client, "00:30", "01:30", day="2026-11-04")
+    assert _overlaps(client) == [[1, 2]]
+
+
+def test_overlap_is_shown_never_blocks_and_can_be_kept(client):
+    import re
+    make_project(client)
+    _entry(client, "09:00", "11:00")
+    _entry(client, "10:00", "12:00", task=2)
+    pages = ("/", "/entries?period=all", "/tasks/1", "/projects/1?tab=entries", "/invoices/new?project_id=1", "/entries/1")
+    for url in pages:
+        assert "Time entries overlap." in client.get(url).data.decode(), url
+    key = re.search(r'name="key" value="(\w+)"', client.get("/entries/1").data.decode()).group(1)
+    client.post("/entries/overlap-ok", data={"key": key})
+    for url in pages:
+        assert "Time entries overlap." not in client.get(url).data.decode(), url
+    client.post("/entries/2", data={"start_time": "10:30", "end_time": "12:00", "total": "1:30"})
+    assert _overlaps(client) == [[1, 2]]  # changed, so it is asked again
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1", "2"], "invoice_date": "2026-12-04"})
+    assert "Time entries overlap." in client.get("/invoices/1").data.decode()
+    client.post("/invoices/1/status", data={"status": "sent"})
+    assert _overlaps(client) == []  # history now
+    _entry(client, "09:15", "09:45")  # new time on top of time already billed
+    assert _overlaps(client) == [[1, 3]]
+
+
+def test_overlap_ignores_test_projects_and_non_billable_time(client):
+    from timetracker.db import ex
+    make_project(client)
+    client.post("/projects/new", data={"name": "Practice", "client_id": "1", "billing_cycle": "adhoc", "is_test": "on", "status": "open"})
+    client.post("/projects/2/tasks", data={"name": "Play"})
+    _entry(client, "09:00", "11:00")
+    _entry(client, "09:00", "11:00", task=3)
+    assert _overlaps(client) == []
+    _entry(client, "09:00", "11:00", task=2)
+    assert _overlaps(client) == [[1, 3]]
+    with client.app.app_context():
+        ex("UPDATE tasks SET billable = 0 WHERE id = 2")
+    assert _overlaps(client) == []
+
+
+# --------------------------------------------------------------------------------------- time detail report
+
+def test_time_detail_report(client, monkeypatch):
+    from timetracker import invoicing as inv_mod, mailer
+    make_project(client)
+    client.post("/settings", data={"my_name": "Test Person", "rounding_minutes": "15"})
+    client.post("/entries/new", data={"task_id": "1", "entry_date": "2026-11-03", "start_time": "09:00", "end_time": "11:00",
+                                      "total": "1:50", "notes": "=1+1 <b>private & odd"})
+    _entry(client, "13:00", "14:00", day="2026-11-04")
+    _entry(client, "15:00", "16:00", task=2)
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "entry_id": ["1", "2", "3"], "invoice_date": "2026-12-04"})
+    page = client.get("/invoices/1").data.decode()
+    assert "Time detail report" in page and "private &amp; odd" in page
+    assert "Time detail" not in client.get("/invoices/1/print").data.decode()
+    with client.app.app_context():
+        groups = inv_mod.time_detail(1)
+        assert [(g["title"], g["seconds"], g["line"]["qty"]) for g in groups] == \
+            [("New Price Matrix", 170 * 60, 3.0), ("Weekly Meetings", 3600, 1.0)]
+    for notes in ("", "&notes=1"):
+        r = client.get("/invoices/1/time-detail?format=pdf" + notes)
+        assert r.data.startswith(b"%PDF") and "Time detail 010 - Acme LLC.pdf" in r.headers["Content-Disposition"]
+        ws = openpyxl.load_workbook(io.BytesIO(client.get("/invoices/1/time-detail?format=xlsx" + notes).data)).active
+        cells = [c for row in ws.iter_rows() for c in row if c.value is not None]
+        assert any("Billed on the invoice: 3.00 hours at $150.00" in str(c.value) for c in cells)
+        note = [c for c in cells if "private" in str(c.value)]
+        assert [c.data_type for c in note] == (["s"] if notes else [])  # text, not a formula
+    # never goes out with the invoice
+    sent = {}
+    monkeypatch.setenv("SMTP_USER", "me@mycompany.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "x")
+    monkeypatch.setattr(mailer, "send", lambda *a, **k: sent.update(k))
+    client.post("/invoices/1/send", data={"to": "ap@acme.com", "subject": "s", "body": "b", "attach_pdf": "1", "attach_xlsx": "1"})
+    assert [a[0] for a in sent["attachments"]] == ["Invoice 010 - Acme LLC.pdf", "Invoice 010 - Acme LLC.xlsx"]
+
+
+def test_time_detail_without_entries(client):
+    make_project(client)
+    client.post("/projects/1/expenses", data={"name": "Hosting", "amount": "10", "expense_date": "2026-11-03"})
+    client.post("/invoices/new", data={"project_id": "1", "create": "1", "expense_id": ["1"], "invoice_date": "2026-12-04"})
+    assert "no time entries on this invoice" in client.get("/invoices/1/time-detail", follow_redirects=True).data.decode()

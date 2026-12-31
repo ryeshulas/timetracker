@@ -5,6 +5,7 @@
 {% if state and not e.invoice_id %}<div class="flash ok">This entry was billed outside this app (state: {{ state }}), so it won't be put on an invoice here. You can change that below.</div>
 {% elif state %}<div class="flash err">This entry is on invoice <a href="/invoices/{{ e.invoice_id }}">#{{ e.invoice_number }}</a> ({{ e.invoice_status }}). Changing it here won't change the invoice's hours; edit the invoice line too.</div>{% endif %}
 {% set backurl = request.args.get('back') or ('/tasks/%d'|format(e.task_id)) %}
+{% if overlaps %}{% include "_overlaps.html" %}{% endif %}
 <form method="post" class="card" style="max-width:720px">
   <input type="hidden" name="back" value="{{ backurl }}">
   <div class="grid">
