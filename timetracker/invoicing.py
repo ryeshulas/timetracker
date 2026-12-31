@@ -184,9 +184,13 @@ def sync_current_rates():
 
 
 def create_invoice(project_id, entry_ids, expense_ids, invoice_date=None, due_date=None,
-                   auto=False, fixed_fee=None, fee_label=None, number=None, period=None, commit=True):
-    """Make an invoice. Raises IncompleteEntries, saving nothing, if any time entry on it is missing details."""
-    incomplete = incomplete_entries(entry_ids=entry_ids or [])
+                   auto=False, fixed_fee=None, fee_label=None, number=None, period=None, commit=True,
+                   allow_incomplete=False):
+    """Make an invoice. Raises IncompleteEntries, saving nothing, if any time entry on it is missing details.
+
+    allow_incomplete is only for previews that are rolled back.
+    """
+    incomplete = [] if allow_incomplete else incomplete_entries(entry_ids=entry_ids or [])
     if incomplete:
         raise IncompleteEntries(incomplete)
     db = get_db()

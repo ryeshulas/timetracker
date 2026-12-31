@@ -72,10 +72,11 @@
 {% if projects %}
 <div class="ftabs noprint">{% for p in projects %}<a class="{{ 'on' if p.id==pid }}" href="?project={{ p.id }}&view={{ view }}">{% if p.color %}<span class="swatch" style="background:{{ p.color }}"></span>{% endif %}{{ p.name }}{% if p.status=='paused' %} (paused){% endif %}{% if p.is_test %} (test){% endif %}</a>{% endfor %}</div>
 <div class="tabpanel">
-{% with base_url='?project=%d&'|format(pid), view_param='view', current=view, extra_tabs=[('billing','Billing')], keep={'project': pid} %}{% include "_view_tabs.html" %}{% endwith %}
+{% with base_url='?project=%d&'|format(pid), view_param='view', current=view, extra_tabs=[('invoice','Invoice'),('billing','Billing')], keep={'project': pid} %}{% include "_view_tabs.html" %}{% endwith %}
 <div style="margin-top:14px">
 {% if view=='board' and board %}{% include "_board.html" %}{% endif %}
 {% if view=='tasks' %}{% include "_task_list.html" %}{% endif %}
+{% if view=='invoice' and month_invoice %}{% include "_month_invoice.html" %}{% endif %}
 {% if view=='billing' and billing %}{% include "_billing_table.html" %}{% endif %}
 {% if view=='entries' %}<div class="row noprint" style="justify-content:flex-end;margin:10px 0"><a class="btn primary" data-popup="time-entry" href="/entries/new?project_id={{ pid }}&amp;back={{ request.full_path|urlencode }}">+ New time entry</a></div>
 {% set rows = entries %}{% include "_entries_table.html" %}{% endif %}
