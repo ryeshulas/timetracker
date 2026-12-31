@@ -87,7 +87,7 @@ def create_app():
     app.jinja_env.filters.update(hm=fmt_hm, hms=fmt_hms, money=money, longdate=long_date,
                                  shortdate=short_date, hours=hours)
     app.jinja_env.globals.update(TASK_STATUSES=TASK_STATUSES, CYCLES=invoicing.CYCLES,
-                                 INVOICE_STATUSES=invoicing.INVOICE_STATUSES, PHONE_TYPES=PHONE_TYPES,
+                                 INVOICE_STATUSES=invoicing.INVOICE_STATUSES, OUTSTANDING=invoicing.OUTSTANDING, PHONE_TYPES=PHONE_TYPES,
                                  PROJECT_COLORS=PROJECT_COLORS, RECUR_KINDS=recurrence.KINDS,
                                  WEEKDAYS=recurrence.WEEKDAYS, recur_text=recurrence.describe,
                                  line_amount=invoicing.line_amount)
@@ -140,7 +140,7 @@ def create_app():
     billpay_state = {"running": False}
 
     def _billpay_tick():
-        """Every 2 hours, look for BILL payment emails in the background (when turned on in Settings)."""
+        """Every 2 hours, look for BILL invoice and payment emails in the background (when turned on in Settings)."""
         s = settings()
         if s.get("billpay_enabled") != "1" or not mailer.configured() or billpay_state["running"]:
             return
@@ -165,7 +165,7 @@ def create_app():
     def billpay_check():
         try:
             res = billpay.fetch()
-            flash("Checked your email for BILL payments: " + ("; ".join(res) if res else "nothing new") + ".", "ok")
+            flash("Checked your email for BILL notices: " + ("; ".join(res) if res else "nothing new") + ".", "ok")
         except Exception as e:  # noqa: BLE001
             flash("Couldn't check for BILL payments: " + billpay.friendly_error(e), "err")
         return back(url_for("settings_page"))
@@ -182,19 +182,25 @@ def create_app():
         n = get_or_404("SELECT * FROM payment_notices WHERE id = ?", nid)
         iid = num("invoice_id", cast=int)
         if not iid:
-            flash("Pick the invoice this payment is for.", "err")
+            flash("Pick the invoice this email is about.", "err")
             return back(url_for("dashboard"))
-        invoicing.set_status(iid, "paid", paid_date=n["received_at"], paid_amount=num("amount", n["amount"]),
-                             method="BILL")
-        ex("UPDATE payment_notices SET status = 'confirmed', invoice_id = ? WHERE id = ?", (iid, nid))
+        status = n["kind"] or "paid"
+        if form("status") in ("received", "payment initiated", "paid"):
+            status = form("status")
+        if status == "paid":
+            invoicing.set_status(iid, "paid", paid_date=n["received_at"], paid_amount=num("amount", n["amount"]),
+                                 method="BILL")
+        else:
+            invoicing.set_status(iid, status)
+        ex("UPDATE payment_notices SET status = 'confirmed', kind = ?, invoice_id = ? WHERE id = ?", (status, iid, nid))
         inv = q("SELECT number FROM invoices WHERE id = ?", (iid,), one=True)
-        flash(f"Invoice #{inv['number']} marked paid.", "ok")
+        flash(f"Invoice #{inv['number']} marked {status}.", "ok")
         return back(url_for("dashboard"))
 
     @app.route("/billpay/<int:nid>/dismiss", methods=["POST"])
     def billpay_dismiss(nid):
         ex("UPDATE payment_notices SET status = 'dismissed' WHERE id = ?", (nid,))
-        flash("Payment notice dismissed.", "ok")
+        flash("BILL email dismissed.", "ok")
         return back(url_for("dashboard"))
 
     def start_background():
@@ -390,11 +396,14 @@ def create_app():
         out = []
         for i in q("""SELECT i.*, (SELECT MIN(entry_date) FROM time_entries e WHERE e.invoice_id = i.id) AS first_day,
                              (SELECT SUM(qty) FROM invoice_lines l WHERE l.invoice_id = i.id AND l.kind = 'time') AS hrs
-                      FROM invoices i WHERE i.project_id = ? AND i.status = 'sent' ORDER BY i.invoice_date, i.id""", (pid,)):
+                      FROM invoices i WHERE i.project_id = ? AND i.status IN """ + invoicing.OUTSTANDING_SQL + """
+                      ORDER BY i.invoice_date, i.id""", (pid,)):
             d = parse_date(i["first_day"] or i["invoice_date"])
             out.append({"id": i["id"], "number": i["number"], "label": d.strftime("%B '%y") if d else "",
                         "hrs": i["hrs"] or 0, "total": invoicing.totals(i["id"])["total"],
-                        "overdue": bool(i["due_date"] and i["due_date"] < today().isoformat()), "due": i["due_date"]})
+                        "status": i["status"], "due": i["due_date"],
+                        "overdue": bool(i["status"] != "payment initiated" and i["due_date"]
+                                        and i["due_date"] < today().isoformat())})
         return out
 
     def _billing_rows(pid):
@@ -482,7 +491,8 @@ def create_app():
                                alert_error=settings().get("pushover_last_error") if alerts.configured() else None,
                                open_invoices=q("""SELECT i.id, i.number, c.name AS client_name FROM invoices i
                                                   LEFT JOIN clients c ON c.id = i.client_id
-                                                  WHERE i.status IN ('created','sent') ORDER BY i.invoice_date"""),
+                                                  WHERE i.status = 'created' OR i.status IN """ + invoicing.OUTSTANDING_SQL + """
+                                                  ORDER BY i.invoice_date"""),
                                inv_total=lambda i: invoicing.totals(i)["total"])
 
     def _card_rows(s):
@@ -506,7 +516,7 @@ def create_app():
         if s["expenses"]:
             rows.append({"label": "Unbilled expenses", "value": money(s["expenses"]), "path": project})
         for u in s["unpaid"]:
-            state = "overdue" if u["overdue"] else f"due {short_date(u['due'])}" if u["due"] else "sent"
+            state = "overdue" if u["overdue"] else u["status"] if u["status"] == "payment initiated" else f"due {short_date(u['due'])}" if u["due"] else "sent"
             rows.append({"label": f"{short(u['label'])} #{u['number']} ({state})",
                          "value": f"{u['hrs']:.2f} h · {money(u['total'])}", "path": f"/invoices/{u['id']}"})
         if len(s["unpaid"]) > 1:
@@ -1260,7 +1270,7 @@ def create_app():
                 ex("DELETE FROM time_entries WHERE id = ?", (eid,))
                 flash("Time entry deleted.", "ok")
                 return back(url_for("task_view", tid=e["task_id"]))
-            if e["invoice_status"] in ("sent", "paid") and not request.form.get("confirm_locked"):
+            if e["invoice_status"] in invoicing.OUTSTANDING + ("paid",) and not request.form.get("confirm_locked"):
                 flash("This entry is on a sent or paid invoice. Tick the box to confirm you want to change it.", "err")
                 return redirect(url_for("entry_edit", eid=eid, back=request.form.get("back")))
             adj = request.form.get("adjust", type=int)
@@ -1490,7 +1500,7 @@ def create_app():
             return []
         done = []
         for inv in q("""SELECT i.* FROM invoices i LEFT JOIN projects p ON p.id = i.project_id
-                        WHERE i.status = 'sent' AND i.due_date IS NOT NULL AND COALESCE(p.is_test, 0) = 0"""):
+                        WHERE i.status IN """ + invoicing.CHASE_SQL + """ AND i.due_date IS NOT NULL AND COALESCE(p.is_test, 0) = 0"""):
             due = parse_date(inv["due_date"])
             if not due or (today() - due).days < after:
                 continue

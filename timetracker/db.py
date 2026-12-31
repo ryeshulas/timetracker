@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     number TEXT NOT NULL,
     invoice_date TEXT NOT NULL,
     due_date TEXT,
-    status TEXT DEFAULT 'created',  -- created, sent, paid, cancelled
+    status TEXT DEFAULT 'created',  -- created, sent, received, payment initiated, paid, cancelled
     auto_generated INTEGER DEFAULT 0,
     period_label TEXT,              -- e.g. "Services for November 2026"
     terms TEXT,                     -- payment terms copied from the client when created
@@ -177,6 +177,7 @@ CREATE TABLE IF NOT EXISTS payment_notices (
     received_at TEXT, subject TEXT, payer TEXT, amount REAL,
     invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL,
     status TEXT,          -- matched / review / confirmed / dismissed
+    kind TEXT,            -- the invoice status the email reports: received / payment initiated / paid
     detail TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
@@ -297,6 +298,7 @@ MIGRATIONS = [
     ("expenses", "category", "TEXT"),
     ("email_log", "kind", "TEXT"),
     ("invoices", "sent_date", "TEXT"),
+    ("payment_notices", "kind", "TEXT"),
 ]
 
 # Run once, right after the column is added, to fill it in for existing records.
@@ -307,6 +309,10 @@ BACKFILLS = {
             SELECT date(MIN(m.sent_at), 'localtime') FROM email_log m WHERE m.invoice_id = invoices.id AND m.ok = 1
             AND (m.kind = 'invoice' OR (m.kind IS NULL AND COALESCE(m.subject, '') NOT LIKE '[Test]%')))
         WHERE status != 'created'""",
+    # notices still waiting to be confirmed get the status their subject reports
+    ("payment_notices", "kind"): """
+        UPDATE payment_notices SET kind = CASE WHEN subject LIKE '%on its way%' OR subject LIKE '%sent you a payment%'
+                                               THEN 'payment initiated' ELSE 'paid' END""",
 }
 
 

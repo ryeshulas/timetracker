@@ -129,15 +129,23 @@ The app looks for these every 5 minutes between 8 AM and 6 PM. Problems you see 
 invoice you create or send yourself, don't also go to your phone. Test projects never send alerts. The keys stay in `.env` and are
 never stored in the database or backups; project, client and task names in an alert do pass through Pushover.
 
-## BILL (bill.com) payments
+## BILL (bill.com) invoices and payments
 
-If clients pay you through BILL, turn on **Settings > BILL payments**. Every 2 hours the app reads BILL's
-payment notices ("Your payment from ... is on its way!") from your Gmail inbox over IMAP, using the same
-`SMTP_USER` / `SMTP_PASSWORD` app password. Emails are only read (never changed or marked read).
+If clients pay you through BILL, turn on **Settings > BILL invoices and payments**. Every 2 hours the app reads
+BILL's emails from your Gmail inbox over IMAP, using the same `SMTP_USER` / `SMTP_PASSWORD` app password. Emails
+are only read (never changed or marked read).
 
-- A notice that contains an open invoice's number **and** its total marks that invoice Paid (date = email date,
-  method = BILL).
-- Anything less certain shows on the dashboard under "BILL payments to confirm".
+| BILL's email | Invoice status |
+| --- | --- |
+| "... received your invoice #010" | Received |
+| "... sent you a payment arriving Dec 30" | Payment Initiated |
+| "Your payment from ... will be deposited today" | Paid (date = email date, method = BILL) |
+
+- The status is set when the email contains the invoice's number **and** its total. A status only moves forward: a
+  late email never undoes a later status.
+- Anything less certain shows on the dashboard under "BILL emails to confirm".
+- You can also set any status by hand. A *Received* invoice can become overdue like a *Sent* one; once a payment is
+  initiated the invoice still counts as unpaid but is no longer listed as overdue and gets no reminders.
 - **Check now** in Settings runs it immediately. IMAP must be enabled in Gmail. `IMAP_HOST` and `BILLPAY_FROM`
   can be overridden in `.env` for other providers.
 
