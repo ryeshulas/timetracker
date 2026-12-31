@@ -16,9 +16,9 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    session, url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import alerts, attachments, backups, billpay, importer, invoicing, mailer, recurrence, timers
+from . import alerts, attachments, backups, billpay, importer, invoicing, mailer, overlaps, recurrence, timers
 from .db import close_db, connect, data_dir, ex, get_db, init_db, q, settings
-from .exports import to_pdf, to_xlsx
+from .exports import detail_pdf, detail_xlsx, to_pdf, to_xlsx
 from .util import (format_phone, fmt_hm, fmt_hms, hours, long_date, money, month_bounds, next_day_of_month,
                    parse_date, parse_hm, short_date, today)
 
@@ -221,14 +221,12 @@ def create_app():
                 try:
                     with app.app_context():
                         make_auto_invoices()
+                        _billpay_tick()
                 except Exception as e:  # noqa: BLE001 - saved as an alert; the next round tries again
                     app.logger.warning("Automatic invoices failed: %s", e)
                 try:
                     with app.app_context():
-                        # invoices are made just after midnight; don't buzz the phone until morning
-                        if alerts.configured() and 8 <= datetime.now().hour < 18:
-                            alerts.check_invoices()
-                            alerts.flush()
+                        alerts.run(datetime.now())
                 except Exception as e:  # noqa: BLE001 - the next round tries again
                     app.logger.warning("Phone alerts failed: %s", e)
                 time.sleep(300)
@@ -364,13 +362,16 @@ def create_app():
         return back(url_for("dashboard"))
 
     def entry_check(back_url=None, **scope):
-        """For screens that list time entries: what _entry_check.html needs to show missing details in red."""
+        """For screens that list time entries: what _entry_check.html needs to show missing details in red,
+        and a warning about entries that overlap."""
         # a test project (or its task) opened on purpose still shows
         test = show_test() or bool(scope.get("project_id") or scope.get("task_id") or scope.get("invoice_id"))
         rows = invoicing.incomplete_entries(include_test=test, **scope)
         hold = [] if {"task_id", "client_id", "invoice_id"} & {k for k, v in scope.items() if v} else \
             invoicing.on_hold(scope.get("project_id"), include_test=test)
+        clash = overlaps.find(include_test=test, **scope)
         return {"rows": rows, "missing": {r["id"]: r["missing"] for r in rows}, "hold": hold,
+                "overlaps": clash, "overlap_ids": {e["id"] for o in clash for e in o["entries"]},
                 "back": back_url or request.full_path}
 
     # ------------------------------------------------------------- dashboard
@@ -1160,6 +1161,13 @@ def create_app():
                                        + no_test() + " ORDER BY k.name"),
                                billing_state=invoicing.billing_state)
 
+    @app.route("/entries/overlap-ok", methods=["POST"])
+    def overlap_ok():
+        if form("key"):
+            overlaps.accept(form("key"))
+            flash("Kept both. You'll be warned again only if one of those entries changes.", "ok")
+        return back(url_for("entries"))
+
     @app.route("/entries/bulk", methods=["POST"])
     def entries_bulk():
         ids = [int(x) for x in request.form.getlist("entry_id") if x.isdigit()]
@@ -1289,6 +1297,7 @@ def create_app():
         tasks = q("SELECT id, name FROM tasks WHERE project_id = ? ORDER BY name", (e["project_id"],))
         check = entry_check(task_id=e["task_id"])
         return render_template("entry_form.html", e=e, tasks=tasks, missing=check["missing"].get(eid),
+                               overlaps=[o for o in check["overlaps"] if eid in {x["id"] for x in o["entries"]}],
                                state=invoicing.billing_state(e["invoice_id"], e["invoice_status"], e["imported_state"]))
 
     # -------------------------------------------------------------- invoices
@@ -1626,6 +1635,24 @@ def create_app():
         data = to_xlsx(inv, client, project, settings(), t)
         return Response(data, mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="{_filename(inv, client, "xlsx")}"'})
+
+    @app.route("/invoices/<int:iid>/time-detail")
+    def invoice_time_detail(iid):
+        """The time entries behind an invoice, to hand over if the client asks. Never attached to invoice emails."""
+        inv, client, project, _ = _invoice_bundle(iid)
+        groups = invoicing.time_detail(iid)
+        if not groups:
+            flash("There are no time entries on this invoice to list.", "err")
+            return redirect(url_for("invoice_view", iid=iid))
+        notes = request.args.get("notes") == "1"
+        if request.args.get("format") == "xlsx":
+            ext, mime = "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            data = detail_xlsx(inv, client, project, settings(), groups, notes)
+        else:
+            ext, mime = "pdf", "application/pdf"
+            data = detail_pdf(inv, client, project, settings(), groups, notes)
+        name = _filename(inv, client, ext).replace("Invoice", "Time detail", 1)
+        return Response(data, mimetype=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.route("/invoices/<int:iid>/pdf")
     def invoice_pdf(iid):

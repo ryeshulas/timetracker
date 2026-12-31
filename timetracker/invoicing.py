@@ -286,6 +286,25 @@ def totals(invoice_id):
             "total": round(sub + exp_sub, 2), "hours": round(sum((l["qty"] or 0) for l in work if l["kind"] == "time"), 2)}
 
 
+def time_detail(invoice_id):
+    """An invoice's time entries grouped by the line that bills them, in the invoice's order.
+
+    `line` is None for entries that aren't tied to a line, such as those of an imported invoice.
+    """
+    lines = {l["id"]: l for l in invoice_lines(invoice_id)}
+    groups = {}
+    for e in q("""SELECT e.*, k.name AS task_name FROM time_entries e JOIN tasks k ON k.id = e.task_id
+                  WHERE e.invoice_id = ? ORDER BY e.entry_date, e.start_time, e.id""", (invoice_id,)):
+        line = lines.get(e["invoice_line_id"])
+        g = groups.setdefault(line["id"] if line else e["task_name"],
+                              {"title": line["description"] if line else e["task_name"], "line": line,
+                               "entries": [], "seconds": 0})
+        g["entries"].append(e)
+        g["seconds"] += e["seconds"]
+    order = list(lines)
+    return sorted(groups.values(), key=lambda g: order.index(g["line"]["id"]) if g["line"] else len(order))
+
+
 def release(invoice_id):
     ex("UPDATE time_entries SET invoice_id = NULL, invoice_line_id = NULL WHERE invoice_id = ?", (invoice_id,))
     ex("UPDATE expenses SET invoice_id = NULL WHERE invoice_id = ?", (invoice_id,))

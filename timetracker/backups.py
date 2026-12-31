@@ -100,6 +100,7 @@ def run(reason="nightly"):
         _set("backup_last_error", "")
         return final
     except Exception as e:
+        _set("backup_failed_reason", reason)
         _set("backup_last_error", f"{now.strftime('%Y-%m-%d %H:%M')}: {e}")
         try:
             for part in target_dir.glob(f"{PREFIX}*.zip.part"):

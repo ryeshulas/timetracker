@@ -5,7 +5,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.page import PageMargins
 
-from .util import long_date, parse_date
+from .util import fmt_hm, hours, long_date, money, parse_date, short_date
 
 ACCENT = "156082"       # Office "Accent 1" used for the title
 ACCENT_DARK = "104862"  # Accent 1, 25% darker, used for header bars
@@ -163,7 +163,6 @@ def to_pdf(inv, client, project, me, totals):
     from reportlab.pdfgen import canvas
 
     from .invoicing import line_amount
-    from .util import money
 
     accent = colors.HexColor("#" + ACCENT)
     dark = colors.HexColor("#" + ACCENT_DARK)
@@ -292,4 +291,140 @@ def to_pdf(inv, client, project, me, totals):
             ty -= 6
     c.showPage()
     c.save()
+    return buf.getvalue()
+
+
+def _detail_intro(inv, client, project):
+    return [t for t in (client["name"] if client else "", "Project: " + project["name"] if project else "",
+                        inv["period_label"] or "", "Invoice date: " + long_date(inv["invoice_date"])) if t]
+
+
+def _detail_billed(g):
+    """How a task's recorded time became the hours on its invoice line."""
+    line = g["line"]
+    if not line or line["qty"] is None:
+        return ""
+    return f"Billed on the invoice: {line['qty']:.2f} hours at {money(line['unit_price'])}"
+
+
+def _paused(groups):
+    """Does any entry have less time than its start and end times span?"""
+    for g in groups:
+        for e in g["entries"]:
+            try:
+                (h1, m1), (h2, m2) = (map(int, t.split(":")[:2]) for t in (e["start_time"], e["end_time"]))
+            except (AttributeError, ValueError):
+                continue
+            if ((h2 * 60 + m2 - h1 * 60 - m1) % 1440) * 60 - e["seconds"] >= 120:
+                return True
+    return False
+
+
+PAUSED_NOTE = "Total time is less than start to end where the timer was paused or time was taken off."
+
+
+def detail_pdf(inv, client, project, me, groups, notes=False):
+    """Every time entry behind an invoice, under the invoice line that bills it."""
+    from xml.sax.saxutils import escape
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import inch
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    dark = colors.HexColor("#" + ACCENT_DARK)
+    base = ParagraphStyle("base", fontName="Helvetica", fontSize=9, leading=12)
+    bold = ParagraphStyle("bold", parent=base, fontName="Helvetica-Bold")
+    task = ParagraphStyle("task", parent=bold, fontSize=11, leading=14, spaceBefore=12, spaceAfter=4, keepWithNext=1)
+    title = ParagraphStyle("title", parent=bold, fontSize=18, leading=24, textColor=colors.HexColor("#" + ACCENT))
+
+    def p(text, style=base):
+        return Paragraph(escape(text or ""), style)
+
+    story = [p(f"Time detail for invoice {inv['number']}", title), p(me.get("my_name"), bold)]
+    story += [p(t) for t in _detail_intro(inv, client, project)]
+    head = ["Date", "Start", "End", "Total (h:mm)"] + (["Notes"] if notes else [])
+    widths = [w * inch for w in ([0.95, 0.65, 0.65, 0.95, 4.1] if notes else [1.8, 1.8, 1.8, 1.9])]
+    for g in groups:
+        rows = [head] + [[short_date(e["entry_date"]), e["start_time"] or "", e["end_time"] or "", fmt_hm(e["seconds"])]
+                         + ([p(e["notes"])] if notes else []) for e in g["entries"]]
+        rows.append(["Recorded", "", "", fmt_hm(g["seconds"])] + ([""] if notes else []))
+        table = Table(rows, colWidths=widths, repeatRows=1, hAlign="LEFT")
+        table.setStyle(TableStyle([
+            ("FONT", (0, 0), (-1, -1), "Helvetica", 9), ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 9),
+            ("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 9), ("BACKGROUND", (0, 0), (-1, 0), dark),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("ALIGN", (3, 0), (3, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.HexColor("#999999"))]))
+        story += [p(g["title"], task), table]
+        if _detail_billed(g):
+            story += [Spacer(1, 3), p(_detail_billed(g))]
+    story += [Spacer(1, 14), p(f"Total recorded: {fmt_hm(sum(g['seconds'] for g in groups))} (h:mm)", bold)]
+    if _paused(groups):
+        story.append(p(PAUSED_NOTE))
+
+    def footer(c, doc):
+        c.setFont("Helvetica", 8)
+        c.drawRightString(letter[0] - 0.6 * inch, 0.4 * inch, f"Page {doc.page}")
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=letter, leftMargin=0.6 * inch, rightMargin=0.6 * inch, topMargin=0.6 * inch,
+                      bottomMargin=0.7 * inch, title=f"Time detail for invoice {inv['number']}",
+                      ).build(story, onFirstPage=footer, onLaterPages=footer)
+    return buf.getvalue()
+
+
+def detail_xlsx(inv, client, project, me, groups, notes=False):
+    """The same list as detail_pdf, one row per time entry so it can be sorted and filtered."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Time detail"
+
+    def text(row, col, value, **font):
+        c = ws.cell(row, col, value or "")
+        c.data_type = "s"  # a task or note starting with = is text, not a formula
+        c.font = Font(**font)
+        c.alignment = Alignment(wrap_text=col == 7, vertical="top")
+        return c
+
+    text(1, 1, f"Time detail for invoice {inv['number']}", bold=True, size=14)
+    row = 2
+    for t in [me.get("my_name")] + _detail_intro(inv, client, project):
+        text(row, 1, t)
+        row += 1
+    row += 1
+    head = ["Task", "Date", "Start", "End", "Total (h:mm)", "Hours"] + (["Notes"] if notes else [])
+    for col, label in enumerate(head, 1):
+        text(row, col, label, bold=True, color="FFFFFF").fill = PatternFill("solid", fgColor=ACCENT_DARK)
+    ws.freeze_panes = ws.cell(row + 1, 1)
+    first = row + 1
+    for g in groups:
+        for e in g["entries"]:
+            row += 1
+            text(row, 1, g["title"])
+            ws.cell(row, 2, parse_date(e["entry_date"])).number_format = "mm/dd/yyyy"
+            text(row, 3, e["start_time"])
+            text(row, 4, e["end_time"])
+            ws.cell(row, 5, e["seconds"] / 86400).number_format = "[h]:mm"
+            ws.cell(row, 6, hours(e["seconds"])).number_format = "0.00"
+            if notes:
+                text(row, 7, e["notes"])
+    last = row
+    row += 1
+    text(row, 1, "Total recorded", bold=True)
+    ws.cell(row, 5, f"=SUM(E{first}:E{last})").number_format = "[h]:mm"
+    ws.cell(row, 6, f"=E{row}*24").number_format = "0.00"
+    row += 1
+    for g in groups:
+        if _detail_billed(g):
+            row += 1
+            text(row, 1, f"{g['title']}. {_detail_billed(g)}")
+    if _paused(groups):
+        text(row + 2, 1, PAUSED_NOTE)
+    for col, w in zip("ABCDEFG", (34, 12, 9, 9, 13, 9, 60)):
+        ws.column_dimensions[col].width = w
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    buf = io.BytesIO()
+    wb.save(buf)
     return buf.getvalue()

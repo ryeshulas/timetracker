@@ -19,15 +19,17 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
-from . import invoicing
-from .db import ex, q
-from .util import long_date, money, parse_date, today
+from . import backups, billpay, invoicing, timers
+from .db import ex, q, settings
+from .util import fmt_hm, long_date, money, parse_date, parse_dt, today
 
 API_URL = "https://api.pushover.net/1/messages.json"
 VALIDATE_URL = "https://api.pushover.net/1/users/validate.json"
 MAX_MESSAGE = 1024  # Pushover's limits
 MAX_TITLE = 250
 REMIND_DAYS = 2     # how long before a monthly invoice the reminder goes out
+DAY_START, DAY_END, EVENING_END = 8, 18, 22  # hours: all alerts in the day, only forgotten timers in the evening
+TIMER_HOURS = 8     # a timer over this long was probably forgotten
 KEEP_DAYS = 2       # an alert that couldn't be sent for this long is dropped (and made again if it still applies)
 
 # No automatic sending before this time.monotonic() value. Pushover asks apps not to repeat a refused request.
@@ -123,12 +125,30 @@ def add(key, title, message):
            (key, title, message, datetime.now().isoformat(timespec="seconds")))
 
 
-def flush():
-    """Send the alerts that are waiting. Returns how many went out."""
+def run(now):
+    """What the background loop does each round. Nothing goes out at night: invoices are made and backups run then,
+    and they can wait for morning. A forgotten timer can't wait for the next working day, so it is also looked for
+    in the evening."""
+    if not configured():
+        return 0
+    if DAY_START <= now.hour < DAY_END:
+        check_invoices()
+        check_backup()
+        check_billpay()
+        check_timers(now)
+        return flush()
+    if DAY_END <= now.hour < EVENING_END:
+        check_timers(now)
+        return flush("timer:")
+    return 0
+
+
+def flush(prefix=""):
+    """Send the alerts that are waiting, or only those whose key starts with prefix. Returns how many went out."""
     if not configured() or time.monotonic() < _pause["until"]:
         return 0
     sent = 0
-    for a in q("SELECT * FROM alerts WHERE sent_at IS NULL ORDER BY id"):
+    for a in q("SELECT * FROM alerts WHERE sent_at IS NULL AND substr(key, 1, ?) = ? ORDER BY id", (len(prefix), prefix)):
         try:
             send(a["title"], a["message"])
         except AlertError as e:
@@ -190,3 +210,41 @@ def check_invoices():
         add(f"hold:{p['id']}:{p['next_billing_date']}", f"Invoice for {p['name']} is on hold",
             _with_entries(f"The automatic invoice due {long_date(p['next_billing_date'])} wasn't created because "
                           f"{_count(bad)} missing details:", bad))
+
+
+def check_timers(now):
+    """Save an alert for a running timer that was probably forgotten: over 8 hours, or running since before today."""
+    for t in q("""SELECT t.*, k.name AS task_name, p.name AS project_name FROM timers t JOIN tasks k ON k.id = t.task_id
+                  JOIN projects p ON p.id = k.project_id
+                  WHERE t.run_started_at IS NOT NULL AND COALESCE(p.is_test, 0) = 0"""):
+        since = parse_dt(t["run_started_at"])
+        total = timers.elapsed(t, now)
+        # someone who just resumed a long timer is at work, so give them an hour
+        long = total > TIMER_HOURS * 3600 and now - since >= timedelta(hours=1)
+        if long or since.date() < now.date():
+            add(f"timer:{t['task_id']}:{t['run_started_at']}", f"Timer still running: {t['task_name']}",
+                f"The timer for {t['task_name']} ({t['project_name']}) has been running since {since:%H:%M} on "
+                f"{long_date(since.date())} and is at {fmt_hm(total)}. If you forgot it, stop it in Time Tracker and "
+                "correct the time entry.")
+
+
+def check_backup():
+    """Save an alert when the nightly backup failed and none has worked since. One a day while it keeps failing.
+    A backup you start yourself shows its result on the screen."""
+    s = settings()
+    error = s.get("backup_last_error") or ""
+    if error and s.get("backup_failed_reason") == "nightly":
+        when, _, reason = error.partition(": ")
+        add(f"backup:{when[:10]}", "Nightly backup failed",
+            f"{reason}\nLast good backup: {backups.status()['last_ok'] or 'none yet'}. "
+            "The app tries again every 30 minutes today. See Settings, Nightly backup, in Time Tracker.")
+
+
+def check_billpay():
+    """Save an alert for each BILL email waiting on the dashboard because it couldn't be matched to an invoice."""
+    for n in billpay.pending():
+        about = [n["payer"] or "", money(n["amount"]) if n["amount"] is not None else ""]
+        about = ", ".join(x for x in about if x)
+        add(f"bill:{n['message_id']}", "BILL email needs you to confirm it",
+            f"{n['subject']}{' (' + about + ')' if about else ''}\n{n['detail']}. "
+            "Pick the invoice or dismiss the email on the Time Tracker dashboard.")

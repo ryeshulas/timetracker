@@ -209,6 +209,10 @@ CREATE TABLE IF NOT EXISTS alerts (   -- phone alerts (Pushover), see alerts.py
     sent_at TEXT                   -- empty while waiting to be sent
 );
 
+CREATE TABLE IF NOT EXISTS overlaps_ok (   -- overlapping time entries you said are right, see overlaps.py
+    key TEXT PRIMARY KEY
+);
+
 CREATE INDEX IF NOT EXISTS ix_entries_task ON time_entries(task_id);
 CREATE INDEX IF NOT EXISTS ix_entries_date ON time_entries(entry_date);
 CREATE INDEX IF NOT EXISTS ix_entries_invoice ON time_entries(invoice_id);
