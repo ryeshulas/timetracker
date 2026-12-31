@@ -1447,3 +1447,50 @@ def test_sent_date_filled_from_email_log_on_upgrade(tmp_path):
     init_db(db)
     init_db(db)
     assert [r[0] for r in conn.execute("SELECT sent_date FROM invoices ORDER BY id")] == ["2026-12-04", None, None]
+
+
+def test_dashboard_invoice_tab_previews_this_month(client, monkeypatch):
+    from timetracker import app as app_module
+    for mod in (app_module, invoicing):
+        monkeypatch.setattr(mod, "today", lambda: date(2026, 12, 20))
+    make_project(client)
+
+    def rows(sql):
+        with client.app.app_context():
+            from timetracker.db import q
+            return [tuple(r) for r in q(sql)]
+
+    def tab():
+        page = client.get("/?project=1&view=invoice").data.decode()
+        return page.split("ftabs sub")[1]
+
+    page = tab()
+    assert page.index(">Time entries</a>") < page.index(">Invoice</a>") < page.index(">Billing</a>")
+    assert "No unbilled time or expenses for December 2026." in page and "inv-sheet" not in page
+
+    for task, day in (("1", "2026-12-01"), ("1", "2026-12-15"), ("2", "2026-11-30")):  # November stays off
+        client.post("/entries/new", data={"task_id": task, "entry_date": day, "start_time": "09:00", "end_time": "11:00", "total": "2:00"})
+    for name, day in (("Hosting", "2026-12-02"), ("Old expense", "2026-11-02")):
+        client.post("/projects/1/expenses", data={"name": name, "expense_date": day, "amount": "40", "billable": "on"})
+    assert len(rows("SELECT id FROM expenses WHERE billable = 1")) == 2
+    page = tab()
+    assert all(x in page for x in ("Acme LLC", "Services for December 2026", "<b>010</b>", "December 20, 2026",
+                                   "January 3, 2027", "New Price Matrix", "4.00", "$600.00", "Hosting", "$640.00"))
+    assert "Weekly Meetings" not in page and "Old expense" not in page and "missing details" not in page
+
+    # an entry with missing details still shows, with a warning
+    with client.app.app_context():
+        from timetracker.db import ex
+        ex("UPDATE time_entries SET start_time = NULL WHERE id = 1")
+    page = tab()
+    assert "1 time entry on this preview is missing details" in page and "$640.00" in page
+
+    # looking at it saves nothing
+    assert rows("SELECT id FROM invoices") == [] and rows("SELECT id FROM invoice_lines") == []
+    assert rows("SELECT id FROM time_entries WHERE invoice_id IS NOT NULL") == []
+    assert rows("SELECT id FROM expenses WHERE invoice_id IS NOT NULL") == []
+
+    client.post("/projects/1/edit", data={"name": "Website", "client_id": "1", "billing_cycle": "monthly", "hourly_rate": "150",
+                                          "fixed_fee": "500", "status": "open"})
+    assert "Monthly fee - December 2026" in tab()
+    assert client.get("/?project=99&view=invoice").status_code == 404

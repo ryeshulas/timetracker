@@ -170,6 +170,11 @@ header.top .menubtn{display:none}
   .inv-sheet{padding:16px 14px}
   .inv-sheet .head{flex-direction:column;gap:10px}
   .inv-sheet .title{font-size:32px}
+  .inv-sheet .head>div,.inv-sheet .head>table{width:100%!important}
+  .inv-sheet table{display:table;width:100%}
+  .inv-sheet table th,.inv-sheet table td{padding-left:4px;padding-right:4px;white-space:normal;font-size:13px}
+  .inv-sheet div:has(>.total){flex-wrap:wrap;gap:10px}
+  .inv-sheet .total{font-size:18px;gap:10px;flex:1 0 auto}
   .checkdrop-list{max-height:50vh}
   .hide-phone{display:none!important}
 }

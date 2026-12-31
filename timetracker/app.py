@@ -412,6 +412,28 @@ def create_app():
         return {"rows": rows, "count": len(counted), "cancelled": len(rows) - len(counted),
                 "total": round(sum(r["total"] for r in counted), 2), "paid": round(sum(r["paid"] or 0 for r in counted), 2)}
 
+    def _month_invoice(pid):
+        """This month's invoice as it would look if it were made today, for the dashboard's Invoice tab. Saves nothing."""
+        p = get_or_404("SELECT * FROM projects WHERE id = ?", pid)
+        start, end = month_bounds(today().year, today().month)
+        out = {"month": start.strftime("%B %Y"), "sheet": None, "incomplete": 0}
+        entries = [e["id"] for e in invoicing.unbilled_entries(pid, start, end)]
+        expenses = [e["id"] for e in invoicing.unbilled_expenses(pid, before=end + timedelta(days=1))
+                    if e["expense_date"] >= start.isoformat()]
+        fee = p["fixed_fee"] if p["billing_cycle"] == "monthly" else None
+        if not (entries or expenses or fee):
+            return out
+        out["incomplete"] = len(invoicing.incomplete_entries(entry_ids=entries))
+        db = get_db()
+        try:
+            inv_id = invoicing.create_invoice(pid, entries, expenses, today(), fixed_fee=fee,
+                                              fee_label=f"Monthly fee - {out['month']}",
+                                              period=invoicing.period_label(start, end), commit=False, allow_incomplete=True)
+            out["sheet"] = dict(zip(("inv", "client", "project", "t"), _invoice_bundle(inv_id)))
+        finally:
+            db.rollback()  # a preview never saves anything
+        return out
+
     def _project_summary(projects):
         """What each project card on the dashboard shows: unbilled time, expenses, unpaid invoices, projection."""
         summary = []
@@ -439,19 +461,21 @@ def create_app():
         projects = project_list(open_only=True)
         summary = _project_summary(projects)
         view = request.args.get("view", "board")
-        if view not in ("board", "tasks", "entries", "billing"):
+        if view not in ("board", "tasks", "entries", "invoice", "billing"):
             view = "board"  # e.g. a bookmark of the old Hide tab
         pid = request.args.get("project", type=int) or (projects[0]["id"] if projects else None)
         state = "unbilled" if request.args.get("hide_billed") == "1" else request.args.get("state", "all")
         board = board_tasks(pid) if (view == "board" and pid) else None
         tasks = task_rows(pid, request.args.get("hide_done") == "1") if (view == "tasks" and pid) else None
         billing = _billing_rows(pid) if (view == "billing" and pid) else None
+        month_invoice = _month_invoice(pid) if (view == "invoice" and pid) else None
         entries = None
         if view == "entries":
             sql, args = _entry_sql({"project_id": pid, "state": state})
             entries = q(sql, args)
         return render_template("dashboard.html", summary=summary, projects=projects, view=view, pid=pid,
                                state=state, board=board, entries=entries, tasks=tasks, billing=billing,
+                               month_invoice=month_invoice,
                                review=[i for i in invoicing.awaiting_review() if show_test() or not i["is_test"]],
                                overdue=[i for i in invoicing.overdue() if show_test() or not i["is_test"]],
                                check=entry_check(), notices=billpay.pending(), bk=backups.status(),

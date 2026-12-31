@@ -1,0 +1,6 @@
+{# expects: month_invoice (from _month_invoice) #}
+{% if month_invoice.sheet %}
+<p class="muted noprint" style="font-size:13px;text-align:center">Preview of the {{ month_invoice.month }} invoice if it were created today. Nothing is saved or billed.</p>
+{% if month_invoice.incomplete %}{% set n = month_invoice.incomplete %}<p class="missing noprint" style="text-align:center">{{ n }} time {{ 'entry' if n == 1 else 'entries' }} on this preview {{ 'is' if n == 1 else 'are' }} missing details. The real invoice can't be created until {{ 'it is' if n == 1 else 'they are' }} fixed.</p>{% endif %}
+{% with inv=month_invoice.sheet.inv, client=month_invoice.sheet.client, project=month_invoice.sheet.project, t=month_invoice.sheet.t %}{% include "_invoice_sheet.html" %}{% endwith %}
+{% else %}<p class="muted">No unbilled time or expenses for {{ month_invoice.month }}.</p>{% endif %}
